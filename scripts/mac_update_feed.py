@@ -1,6 +1,7 @@
 """Sign the accepted Mac ZIP and its single-item stable Sparkle feed."""
 import base64
 import binascii
+import html
 import os
 import plistlib
 import subprocess
@@ -32,7 +33,40 @@ def candidate_key(archive, manifest, repo):
     return key
 
 
-def signed_feed(signer, private_key, archive, public_key, version, repo, directory, previous):
+def add_release_notes(item, url, entry):
+    """Show the tagged changelog in Sparkle. Only our template supplies HTML."""
+    link = html.escape(url, quote=True)
+    if not entry.strip():
+        # Tags before the changelog used only a direct link to GitHub.
+        ET.SubElement(item, "description").text = f'<a href="{link}">查看 {url.rsplit("/", 1)[-1]} 的发行说明</a>'
+        return
+
+    chinese, _, english = entry.partition("\n### English\n")
+    style = (
+        '<meta name="color-scheme" content="light dark">'
+        '<style>body{font:13px/1.5 -apple-system,sans-serif;margin:12px 16px;overflow-wrap:anywhere}'
+        'ul{margin:0 0 12px;padding-left:17px}li+li{margin-top:6px}'
+        'p{font-size:12px;margin:0 0 9px}a{font-size:12px;color:#3755bb;text-decoration:none}'
+        'a:hover{text-decoration:underline}@media(prefers-color-scheme:dark){a{color:#a8beff}}</style>'
+    )
+    for language, text, label in (("zh", chinese, "完整发行说明"), ("en", english, "Full release notes")):
+        if not text.strip():
+            continue
+        blocks = []
+        for paragraph in text.strip().split("\n\n"):
+            lines = [line.strip() for line in paragraph.splitlines() if line.strip()]
+            if not lines:
+                continue
+            if all(line.startswith("- ") for line in lines):
+                bullets = "".join(f"<li>{html.escape(line[2:])}</li>" for line in lines)
+                blocks.append(f"<ul>{bullets}</ul>")
+            else:
+                blocks.append(f"<p>{html.escape(' '.join(lines))}</p>")
+        description = ET.SubElement(item, "description", {"xml:lang": language})
+        description.text = f'{style}{"".join(blocks)}<a href="{link}">{label}</a>'
+
+
+def signed_feed(signer, private_key, archive, public_key, version, repo, directory, previous, *, entry=""):
     if not private_key:
         raise RuntimeError("Set the SPARKLE_PRIVATE_ED_KEY Actions secret before publishing an update.")
 
@@ -76,8 +110,7 @@ guard let sig = Data(base64Encoded: args[2]), key.isValidSignature(sig, for: dat
     ET.SubElement(item, SPARKLE + "minimumSystemVersion").text = "14.0"
     release_url = f"https://github.com/{repo}/releases"
     ET.SubElement(item, "link").text = f"{release_url}/tag/{version.tag}"
-    ET.SubElement(item, "description").text = (
-        f'<a href="{release_url}/tag/{version.tag}">查看 {version.tag} 的发行说明</a>')
+    add_release_notes(item, f"{release_url}/tag/{version.tag}", entry)
     ET.SubElement(item, "enclosure", {"url": f"{release_url}/download/{version.tag}/{archive.name}",
                   "length": str(archive.stat().st_size), "type": "application/octet-stream",
                   SPARKLE + "edSignature": signature})

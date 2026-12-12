@@ -55,18 +55,28 @@ print(try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRe
 
             def sign(build, previous=None, key=public_key):
                 archive, version = candidate(build)
-                return feed.signed_feed(signer, seed, archive, key, version, repo, directory, previous)
+                return feed.signed_feed(signer, seed, archive, key, version, repo, directory, previous,
+                                        entry="- 内置手写体\n\n### English\n\n- Handwriting included")
 
             initial = sign("1")
             self.assertEqual(sign("1", initial), initial)
             newer = sign("2", initial)
             item = ET.fromstring(newer).find("channel/item")
             self.assertEqual(item.findtext(feed.SPARKLE + "version"), "2")
+            notes = item.findall("description")
+            language = "{http://www.w3.org/XML/1998/namespace}lang"
+            self.assertEqual([node.get(language) for node in notes], ["zh", "en"])
+            self.assertIn("内置手写体", notes[0].text)
+            self.assertIn("Handwriting included", notes[1].text)
+            self.assertIn("/releases/tag/v0.0.2", notes[0].text)
+            self.assertNotIn("Handwriting included", notes[0].text)
             self.assertTrue(item.find("enclosure").get("url").endswith("/v0.0.2/lets-do-0.0.2-macos-universal.zip"))
             with self.assertRaisesRegex(RuntimeError, "newer build"):
                 sign("1", newer)
             with self.assertRaisesRegex(RuntimeError, "verification failed"):
                 sign("2", initial.replace(b"v0.0.1", b"v0.0.9"))
+            with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                sign("2", initial.replace(b"Handwriting included", b"Modified text"))
             with self.assertRaisesRegex(RuntimeError, "public key"):
                 sign("1", key=base64.b64encode(secrets.token_bytes(32)).decode())
 

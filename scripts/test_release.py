@@ -4,8 +4,10 @@ import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 from build_inputs import current_model, source_hashes
+import mac_update_feed as feed
 import release
 
 
@@ -39,6 +41,57 @@ class ReleaseTests(unittest.TestCase):
             notes = release.release_notes("example/app", release.ReleaseVersion("v0.1.0", "1"), "old")
         self.assertIn("SHA256SUMS", notes)
         self.assertIn("DMG", notes)
+
+    def test_auto_incremented_patch_uses_the_correct_commit_when_no_entry_matches(self):
+        responses = [SimpleNamespace(returncode=0, stdout="## 1.0.1\nPrevious notes"),
+                     SimpleNamespace(stdout="fix(editor): preserve a draft when switching windows (#42)\n")]
+        with patch.object(release, "run", side_effect=responses) as read:
+            entry = release.tagged_entry("abc", "v1.0.2")
+        self.assertEqual(read.call_args.args[1][-1], "abc")
+        self.assertEqual(entry, "- preserve a draft when switching windows (#42)")
+        item = ET.Element("item")
+        feed.add_release_notes(item, "https://github.com/example/app/releases/tag/v1.0.2", entry)
+        self.assertIn("preserve a draft", item.findtext("description"))
+        self.assertNotIn("Previous notes", item.findtext("description"))
+
+    def test_update_summary_is_plain_content_with_one_trusted_link(self):
+        node = ET.Element("item")
+        url = "https://github.com/example/app/releases/tag/v1.0.1"
+        feed.add_release_notes(node, url, '- A & B\n- <img src="https://example.net">\n\n升级前请备份。')
+        text = node.findtext("description")
+        self.assertIn("<li>A &amp; B</li>", text)
+        self.assertIn("&lt;img", text)
+        self.assertNotIn("<img", text)
+        self.assertIn("<p>升级前请备份。</p>", text)
+        self.assertEqual(text.count("<a "), 1)
+        self.assertIn(url, text)
+        legacy = ET.Element("item")
+        feed.add_release_notes(legacy, url, "")
+        self.assertIn("查看 v1.0.1 的发行说明", legacy.findtext("description"))
+
+    def test_legacy_updaters_receive_chinese_first_when_offered_051(self):
+        # The 0.5.0 helper picks English even on a Chinese Mac when both nodes exist.
+        entry = release.changelog_entry((ROOT / "CHANGELOG.md").read_text(), "v0.5.1")
+        item = ET.Element("item")
+        feed.add_release_notes(item, "https://github.com/example/app/releases/tag/v0.5.1", entry)
+        self.assertEqual(len(item.findall("description")), 1)
+        text = item.findtext("description")
+        self.assertLess(text.index("手写体"), text.index("Handwriting"))
+        self.assertIn("导出备份", text)
+        self.assertIn("完整发行说明", text)
+
+    def test_unchanged_upstream_fonts_and_licenses_are_build_inputs(self):
+        sources = source_hashes(ROOT)
+        fonts = {"Xiaolai-Regular.ttf": "e2f68daf0e72777a8cf58bc83de1b98634b251e537ddbfca24b0ae50d1802da2",
+                 "Excalifont-Regular.woff2": "ee41ec4c06bfa0728665499de6f4b4019e7953119ab20b5aeb5917f1609c3b2a"}
+        for name, digest in fonts.items():
+            self.assertEqual(sources["App/Fonts/" + name], digest)
+            license_path = "App/Fonts/" + name.split("-")[0] + "-OFL.txt"
+            self.assertIn(license_path, sources)
+            notice = (ROOT / license_path).read_text()
+            self.assertIn("Copyright", notice)
+            self.assertIn("SIL OPEN FONT LICENSE Version 1.1", notice)
+            self.assertIn("DISCLAIMER", notice)
 
     def test_selected_model_matches_the_store_and_build_evidence(self):
         sources = source_hashes(ROOT)
