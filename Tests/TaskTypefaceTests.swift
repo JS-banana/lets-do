@@ -1,24 +1,29 @@
 import AppKit
+import CoreText
 import SwiftUI
 import XCTest
 @testable import LetsDo
 
 final class TaskTypefaceTests: XCTestCase {
+    @MainActor
     func testLegacyXiaolaiPreferenceOnlyChangesTitles() throws {
         XCTAssertEqual(TaskTypeface.preference, "TaskTitleTypeface")
         let legacy = try XCTUnwrap(TaskTypeface.Family(rawValue: "xiaolai"))
-        let face = TaskTypeface(family: legacy, installedName: "Helvetica")
+        let face = TaskTypeface(family: legacy)
+        XCTAssertEqual(legacy, .handwriting)
+        XCTAssertEqual(TaskTypeface.scopePreference, "XiaolaiScope")
         XCTAssertEqual(face.scope, .titles)
-        XCTAssertEqual(face.editorTitle.fontName, "Helvetica")
+        XCTAssertEqual(face.editorTitle.fontName, "Excalifont-Regular")
         XCTAssertEqual(face.editorBody(), TaskTypeface.system.editorBody())
         XCTAssertEqual(face.note(), .body)
         XCTAssertEqual(face.navigation(size: 16), TaskTypeface.system.navigation(size: 16))
     }
 
+    @MainActor
     func testContentAndWorkspaceApplyProgressively() {
-        let content = TaskTypeface(family: .xiaolai, scope: .content, installedName: "Helvetica")
-        let workspace = TaskTypeface(family: .xiaolai, scope: .workspace, installedName: "Helvetica")
-        XCTAssertEqual(content.editorBody().fontName, "Helvetica")
+        let content = TaskTypeface(family: .handwriting, scope: .content)
+        let workspace = TaskTypeface(family: .handwriting, scope: .workspace)
+        XCTAssertEqual(content.editorBody().fontName, "Excalifont-Regular")
         XCTAssertEqual(content.editorBody().pointSize, 15)
         XCTAssertEqual(content.title(), workspace.title())
         XCTAssertEqual(content.note(), workspace.note())
@@ -28,27 +33,54 @@ final class TaskTypefaceTests: XCTestCase {
         XCTAssertLessThan(workspace.strokeWidth(bold: true), 0)
     }
 
-    func testUnavailableFontOrSystemChoiceFallsBackAtEveryScope() {
+    @MainActor
+    func testMissingResourcesDoNotPickUpSystemInstalledCopies() {
+        XCTAssertNil(TaskTypeface.loadHandwriting(in: Bundle(for: Self.self)))
         for scope in TaskTypeface.Scope.allCases {
-            let missing = TaskTypeface(family: .xiaolai, scope: scope, installedName: nil)
-            let system = TaskTypeface(family: .system, scope: scope, installedName: "Helvetica")
-            for face in [missing, system] {
-                XCTAssertEqual(face.scope, scope)
-                XCTAssertEqual(face.title(), TaskTypeface.system.title())
-                XCTAssertEqual(face.editorTitle, TaskTypeface.system.editorTitle)
-                XCTAssertEqual(face.editorBody(bold: true), NSFont.systemFont(ofSize: 14, weight: .bold))
-                XCTAssertEqual(face.strokeWidth(bold: true), 0)
-                XCTAssertEqual(face.note(), .body)
-                XCTAssertEqual(face.navigation(size: 16), TaskTypeface.system.navigation(size: 16))
-            }
+            let face = TaskTypeface(family: .system, scope: scope)
+            XCTAssertEqual(face.scope, scope)
+            XCTAssertEqual(face.title(), TaskTypeface.system.title())
+            XCTAssertEqual(face.editorTitle, TaskTypeface.system.editorTitle)
+            XCTAssertEqual(face.editorBody(bold: true), NSFont.systemFont(ofSize: 14, weight: .bold))
+            XCTAssertEqual(face.strokeWidth(bold: true), 0)
+            XCTAssertEqual(face.note(), .body)
+            XCTAssertEqual(face.navigation(size: 16), TaskTypeface.system.navigation(size: 16))
         }
     }
 
+    @MainActor
+    func testMixedWritingUsesBundledLatinAndChineseGlyphsAndSystemEmoji() throws {
+        let face = TaskTypeface(family: .handwriting, scope: .content)
+        let sample = "周五 Figma 18，初稿 👋"
+        let resources = try XCTUnwrap(Bundle.main.resourceURL).resolvingSymlinksInPath()
+        for font in [face.editorTitle, face.editorBody(), face.editorBody(bold: true)] {
+            let text = NSAttributedString(string: sample, attributes: [.font: font])
+            let line = CTLineCreateWithAttributedString(text)
+            let runs = try XCTUnwrap(CTLineGetGlyphRuns(line) as? [CTRun])
+            var results: [String: String] = [:]
+            for run in runs {
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                let typeface = try XCTUnwrap(attributes[kCTFontAttributeName]) as! CTFont
+                let range = CTRunGetStringRange(run)
+                let string = (sample as NSString).substring(with: NSRange(location: range.location, length: range.length))
+                let url = try XCTUnwrap(CTFontCopyAttribute(typeface, kCTFontURLAttribute) as? URL)
+                if !string.contains("👋") {
+                    XCTAssertEqual(url.resolvingSymlinksInPath().deletingLastPathComponent().path, resources.path)
+                }
+                for glyph in string { results[String(glyph)] = CTFontCopyPostScriptName(typeface) as String }
+            }
+            for glyph in ["周", "五", "，", "初", "稿"] { XCTAssertEqual(results[glyph], "Xiaolai") }
+            for glyph in ["F", "a", "1", "8"] { XCTAssertEqual(results[glyph], "Excalifont-Regular") }
+            XCTAssertEqual(results["👋"], "AppleColorEmoji")
+        }
+    }
+
+    @MainActor
     func testNoteHistoryUsesBodyOffsetsAndKeepsBoldWithHandwriting() {
         let note = NoteRevision(id: UUID(), taskID: UUID(), body: "🌊海边的相册",
                                 parentIDs: [], createdAt: .now,
                                 formatting: NoteFormatting(bold: [.init(location: 2, length: 2)]))
-        let style = TaskTypeface(family: .xiaolai, scope: .workspace, installedName: "Helvetica")
+        let style = TaskTypeface(family: .handwriting, scope: .workspace)
         let preview = TaskWritingText.preview(note, typeface: style)
         XCTAssertEqual(String(preview.characters), note.body)
         let bold = preview.runs.compactMap { run in

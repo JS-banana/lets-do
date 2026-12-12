@@ -138,6 +138,7 @@ extension TaskWritingText {
         view.scrollRangeToVisible(caret)
     }
 
+    @MainActor
     static func preview(_ revision: NoteRevision, typeface: TaskTypeface = .system) -> AttributedString {
         var result = AttributedString(revision.body)
         if typeface.usesHandwritingInNotes { result.font = typeface.note() }

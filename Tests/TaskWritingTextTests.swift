@@ -241,6 +241,7 @@ final class TaskWritingTextTests: XCTestCase {
                        NSRange(location: 4, length: 0))
     }
 
+    @MainActor
     func testVersionPreviewUsesBodyRelativeFormattingAfterEmoji() {
         let revision = NoteRevision(id: UUID(), taskID: UUID(), body: "🙂确认时间", parentIDs: [], createdAt: .now,
                                     formatting: NoteFormatting(bold: [.init(location: 2, length: 2)]))
