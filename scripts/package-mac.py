@@ -184,6 +184,12 @@ try:
             "The download must embed exactly the native Mac Widget bundle.")
     info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
     widget_info = plistlib.loads((widget / "Contents" / "Info.plist").read_bytes())
+    for name in ("Xiaolai-Regular.ttf", "Excalifont-Regular.woff2", "Xiaolai-OFL.txt", "Excalifont-OFL.txt"):
+        resource = app / "Contents/Resources" / name
+        require(resource.is_file() and sha256(resource) == source_before[f"App/Fonts/{name}"],
+                f"Missing or changed handwriting resource: {name}.")
+        require(not (widget / "Contents/Resources" / name).exists(), "Do not duplicate handwriting files in the Widget.")
+    report["handwritingResourcesVerified"] = True
     usage_key = "NSRemindersFullAccessUsageDescription"
     require(isinstance(info.get(usage_key), str) and info[usage_key].strip() and usage_key not in widget_info,
             "Only the Mac app must declare its Reminders usage.")

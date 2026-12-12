@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 
 enum AppAppearance: String {
@@ -17,9 +18,10 @@ enum AppAppearance: String {
 
 /// The stored family still uses the original key. Existing Xiaolai users start
 /// with titles only, and switching back to System never discards the chosen scope.
-struct TaskTypeface: Equatable {
+struct TaskTypeface: Equatable, Sendable {
     enum Family: String {
-        case system, xiaolai
+        case system
+        case handwriting = "xiaolai"
     }
 
     enum Scope: String, CaseIterable {
@@ -36,46 +38,73 @@ struct TaskTypeface: Equatable {
 
     static let preference = "TaskTitleTypeface"
     static let scopePreference = "XiaolaiScope"
-    static let xiaolaiName = ["Xiaolai", "Xiaolai-Regular"].first { NSFont(name: $0, size: 14) != nil }
     static let system = TaskTypeface(family: .system)
-
-    private let name: String?
+    let family: Family
     let scope: Scope
 
-    init(family: Family, scope: Scope = .titles, installedName: String? = Self.xiaolaiName) {
-        name = family == .xiaolai ? installedName : nil
+    init(family: Family, scope: Scope = .titles) {
+        self.family = family
         self.scope = scope
     }
+}
 
-    var usesHandwritingInNotes: Bool { name != nil && scope != .titles }
-    var usesHandwritingInNavigation: Bool { name != nil && scope == .workspace }
+@MainActor
+extension TaskTypeface {
+    static let handwritingDescriptor = loadHandwriting(in: .main)
+
+    // Bind to the packaged files even if a different version is installed.
+    // Both contain Latin glyphs, so put Excalifont first and let Core Text
+    // select Xiaolai for Chinese and the system fallback for emoji.
+    static func loadHandwriting(in bundle: Bundle) -> NSFontDescriptor? {
+        func descriptor(_ name: String, _ ext: String) -> NSFontDescriptor? {
+            guard let url = bundle.url(forResource: name, withExtension: ext),
+                  let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+                  let face = faces.first else { return nil }
+            return face as NSFontDescriptor
+        }
+        guard let latin = descriptor("Excalifont-Regular", "woff2"),
+              let chinese = descriptor("Xiaolai-Regular", "ttf") else { return nil }
+        return latin.addingAttributes([.cascadeList: [chinese]])
+    }
+
+    private var descriptor: NSFontDescriptor? {
+        family == .handwriting ? Self.handwritingDescriptor : nil
+    }
+
+    var usesHandwritingInNotes: Bool { descriptor != nil && scope != .titles }
+    var usesHandwritingInNavigation: Bool { descriptor != nil && scope == .workspace }
+
+    private func handwriting(size: CGFloat) -> NSFont? {
+        descriptor.flatMap { NSFont(descriptor: $0, size: size) }
+    }
 
     func title(size: CGFloat = 14) -> Font {
-        guard let name else { return .system(size: size) }
-        return .custom(name, size: size + 1, relativeTo: .body)
+        guard let font = handwriting(size: size + 1) else { return .system(size: size) }
+        return Font(font as CTFont)
     }
 
     func note(size: CGFloat = 14, fallback: Font = .body) -> Font {
-        guard usesHandwritingInNotes, let name else { return fallback }
-        return .custom(name, size: size + 1, relativeTo: .body)
+        guard usesHandwritingInNotes, let font = handwriting(size: size + 1) else { return fallback }
+        return Font(font as CTFont)
     }
 
     func navigation(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        guard usesHandwritingInNavigation, let name else { return .system(size: size, weight: weight) }
-        return .custom(name, size: size + 1, relativeTo: .body).weight(weight)
+        guard usesHandwritingInNavigation, let font = handwriting(size: size + 1) else {
+            return .system(size: size, weight: weight)
+        }
+        return Font(font as CTFont).weight(weight)
     }
 
     var editorTitle: NSFont {
-        if let name, let font = NSFont(name: name, size: 20) { return font }
-        return .systemFont(ofSize: 18, weight: .semibold)
+        handwriting(size: 20) ?? .systemFont(ofSize: 18, weight: .semibold)
     }
 
     func editorBody(bold: Bool = false) -> NSFont {
-        if usesHandwritingInNotes, let name, let font = NSFont(name: name, size: 15) { return font }
+        if usesHandwritingInNotes, let font = handwriting(size: 15) { return font }
         return .systemFont(ofSize: 14, weight: bold ? .bold : .regular)
     }
 
-    /// Xiaolai has one weight. Negative stroke fills and slightly thickens the
+    /// Both handwriting faces have one weight. Negative stroke fills and slightly thickens the
     /// glyphs. Only the existing body-relative bold spans are saved.
     func strokeWidth(bold: Bool) -> CGFloat {
         usesHandwritingInNotes && bold ? -2.5 : 0

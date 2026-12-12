@@ -5,7 +5,7 @@ struct AppearanceSettings: View {
     @AppStorage(AppAppearance.preference) private var appearance = AppAppearance.system
     @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.Family.system
     @AppStorage(TaskTypeface.scopePreference) private var fontScope = TaskTypeface.Scope.titles
-    private let available = TaskTypeface.xiaolaiName != nil
+    private let available = TaskTypeface.handwritingDescriptor != nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,9 +16,9 @@ struct AppearanceSettings: View {
                     choice("显示模式", id: "appearanceMode", selection: $appearance,
                            options: [("跟随系统", .system), ("浅色", .light), ("深色", .dark)])
                     choice("字体", id: "taskFontFamily", selection: $fontFamily,
-                           options: [("系统字体", .system), ("小赖字体", .xiaolai)],
-                           unavailable: available ? nil : .xiaolai)
-                    if fontFamily == .xiaolai && available {
+                           options: [("系统字体", .system), ("手写体", .handwriting)],
+                           unavailable: available ? nil : .handwriting)
+                    if fontFamily == .handwriting && available {
                         choice("应用范围", id: "handwritingScope", selection: $fontScope,
                                options: TaskTypeface.Scope.allCases.map { ($0.label, $0) })
                     }
@@ -30,12 +30,12 @@ struct AppearanceSettings: View {
     }
 
     private var hint: String {
-        guard available else { return "这台 Mac 未安装小赖字体，暂用系统字体显示。安装后请重新打开应用。" }
-        guard fontFamily == .xiaolai else { return "选择小赖字体后，可以指定它用于哪些文字。" }
+        guard available else { return "内置手写体加载失败，暂时使用系统字体。请重新打开应用再试。" }
+        guard fontFamily == .handwriting else { return "手写体已内置，中英文自动搭配，无需安装。" }
         switch fontScope {
-        case .titles: return "只在任务标题中使用小赖，正文和导航保持系统字体。"
-        case .content: return "任务标题、正文和摘要使用小赖，导航保持系统字体。"
-        case .workspace: return "侧栏、页面标题和分组也使用小赖。日期、按钮、设置和小组件保持系统字体。"
+        case .titles: return "只在任务标题中使用手写体。"
+        case .content: return "任务标题、正文和清单摘要使用手写体。"
+        case .workspace: return "侧栏和分组标题也用手写体。日期、按钮和小组件保留系统字体。"
         }
     }
 
@@ -118,8 +118,8 @@ private struct AppearancePreview: View {
                     Image(systemName: "circle").font(.system(size: 17, weight: .light))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("整理周末拍的照片").font(typeface.title())
-                        Text("挑 3 张海边的照片，寄给朋友。")
+                        Text("整理周末的 City Walk 路线").font(typeface.title())
+                        Text("在地图上标出 3 家想去的咖啡店。")
                             .font(typeface.note(size: 12, fallback: .callout))
                             .foregroundStyle(.secondary)
                     }
@@ -139,7 +139,7 @@ private struct AppearancePreview: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("外观预览，今天，整理周末拍的照片。挑 3 张海边的照片，寄给朋友。")
+        .accessibilityLabel("外观预览，今天，整理周末的 City Walk 路线。在地图上标出 3 家想去的咖啡店。")
         .accessibilityIdentifier("appearancePreview")
     }
 

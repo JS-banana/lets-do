@@ -16,7 +16,7 @@
   <img src="docs/images/readme/writing.png" alt="A task list beside the opening scene and shot list for a cycling film">
 </picture>
 
-<p align="center"><sub><a href="docs/images/readme/writing.png">Today in light mode</a> · <a href="docs/images/readme/bookmarks.png">Bookmarks in dark mode</a> · Sample tasks with Xiaolai installed on this Mac</sub></p>
+<p align="center"><sub><a href="docs/images/readme/writing.png">Today in light mode</a> · <a href="docs/images/readme/bookmarks.png">Bookmarks in dark mode</a> · Sample tasks in the built-in handwriting style</sub></p>
 
 ## Capture the idea while it’s fresh
 
@@ -32,7 +32,7 @@ The calendar opens on the current month. Choose a week from **待安排** and dr
 
 - **On your desktop**, use Today, Week or Month widgets to see the plan and complete tasks.
 - **On your phone**, [connect Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合) to add and complete tasks in the selected list. Let’s Do syncs while it’s running on your Mac.
-- **On this Mac**, choose the system font or [use Xiaolai](docs/USAGE.md#外观和字体) for titles, notes and navigation. Your task library stays local. You can export it as JSON.
+- **On this Mac**, [switch to Handwriting](docs/USAGE.md#外观和字体) for titles, notes or navigation. Chinese and English fonts are included and work offline. Your library stays local and can be exported as JSON.
 
 ## Get started
 
@@ -40,4 +40,4 @@ Drag Let’s Do from the DMG to Applications. This ad hoc signed preview is not 
 
 **Before upgrading from 0.4.x**, save open drafts and [export a JSON backup](docs/USAGE.md#备份与恢复) first. Version 0.5 upgrades your library when it opens. Older versions can’t reopen it.
 
-[Updates](docs/USAGE.md#更新与反馈) · [Report an issue](https://github.com/JS-banana/lets-do/issues) · [Development guide (中文)](docs/DEVELOPMENT.md) · [License](LICENSE)
+[Update notes](docs/USAGE.md#更新与反馈) · [Report an issue](https://github.com/JS-banana/lets-do/issues) · [Development guide (中文)](docs/DEVELOPMENT.md) · [Code license](LICENSE) · [Font licenses](docs/DEVELOPMENT.md#内置字体)

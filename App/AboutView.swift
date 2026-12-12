@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct AboutView: View {
+    @State private var showingFontLicenses = false
     private static let project = "JS-banana/lets-do"
     static let repository = URL(string: "https://github.com/\(project)")!
     static let releases = repository.appendingPathComponent("releases")
@@ -36,10 +37,15 @@ struct AboutView: View {
                 projectLink("GitHub · \(Self.project)", destination: Self.repository)
                 Divider().frame(height: 14)
                 projectLink("版本记录", destination: Self.releases)
+                Divider().frame(height: 14)
+                Button("字体许可") { showingFontLicenses = true }
+                    .buttonStyle(.plain).foregroundStyle(.tint)
+                    .accessibilityIdentifier("fontLicenses")
             }
             .padding(.top, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $showingFontLicenses) { FontLicenses() }
     }
 
     private func projectLink(_ title: String, destination: URL) -> some View {
@@ -54,5 +60,42 @@ struct AboutView: View {
         }
         .buttonStyle(.plain)
         .help(destination.absoluteString)
+    }
+}
+
+private struct FontLicenses: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Text("字体许可").font(.title3.bold())
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            WorkspaceScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    license("Xiaolai", title: "小赖字体 · Xiaolai")
+                    Divider()
+                    license("Excalifont", title: "Excalifont")
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(22)
+        .frame(width: 520, height: 420)
+    }
+
+    private func license(_ family: String, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            if let url = Bundle.main.url(forResource: family + "-OFL", withExtension: "txt"),
+               let text = try? String(contentsOf: url, encoding: .utf8) {
+                Text(verbatim: text).font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("未能读取字体许可证。").foregroundStyle(.secondary)
+            }
+        }
     }
 }

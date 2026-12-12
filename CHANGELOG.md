@@ -2,6 +2,16 @@
 
 记录影响使用和升级的变化。安装包、发布日期与各版实测范围见 [GitHub Releases](https://github.com/JS-banana/lets-do/releases)。
 
+## 0.5.1
+
+- 在「设置 → 外观」选用内置手写体，中英文自动搭配，无需另装。
+- 原来的「小赖字体」更名为「手写体」，已选的应用范围不变。
+- 更新内容直接显示在这里。安装后，标题和按钮会跟随系统语言。
+
+从 0.4.x 升级前，请先保存草稿并导出备份。升级后的任务库无法用旧版打开。
+
+Handwriting is now built in. If you’re upgrading from 0.4.x, save drafts and export a backup first.
+
 ## 0.5.0
 
 **升级前**，建议在旧版「设置 → 数据」导出 JSON 备份，并保存正在编辑的任务。首次打开会升级原任务库，保留任务、计划、正文版本和草稿。升级后的任务库无法用旧版打开。JSON 不包含未提交草稿或提醒事项关联。

@@ -20,8 +20,8 @@ def source_hashes(root):
                    (part.startswith(".") and part != ".xccurrentversion") for part in relative.parts):
                 continue
             if (path.suffix in (".swift", ".m", ".pbxproj", ".xcconfig", ".plist", ".entitlements",
-                                ".xcscheme", ".py", ".yml", ".yaml") or
-                    path.name in ("contents", ".xccurrentversion", "release-history-rewrite.json") or
+                                ".xcscheme", ".py", ".yml", ".yaml", ".ttf", ".woff2") or
+                    path.name.endswith("-OFL.txt") or path.name in ("contents", ".xccurrentversion", "release-history-rewrite.json") or
                     any(part.endswith(".xcassets") for part in relative.parts)):
                 paths.append(path)
     return {str(path.relative_to(root)): sha256(path) for path in sorted(paths) if path.is_file()}

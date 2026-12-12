@@ -330,10 +330,24 @@ def changelog_entry(text, tag):
     return matches[0] if matches else ""
 
 
-def release_notes(repo, version, commit):
-    # prepare runs on trusted main, which can be ahead of the candidate.
+def tagged_entry(commit, tag):
+    # The feed and the GitHub draft must use the same immutable source,
+    # even when main has moved or the release body was edited on GitHub.
     changelog = run("read-changelog", ["git", "show", f"{commit}:CHANGELOG.md"], allowed_failure=True)
-    entry = changelog_entry(changelog.stdout, version.tag) if changelog.returncode == 0 else ""
+    if changelog.returncode:
+        return ""  # Historical tags without a changelog.
+    entry = changelog_entry(changelog.stdout, tag)
+    if entry:
+        return entry
+    # Automatic patch tags can advance beyond MARKETING_VERSION. Fall back
+    # to the exact squash commit, never to the previous release's changes.
+    subject = run("read-release-subject", ["git", "show", "-s", "--format=%s", commit]).stdout.strip()
+    subject = re.sub(r"^[a-z][a-z0-9-]*(?:\([^)]+\))?!?:\s+", "", subject)
+    return "- " + subject if subject else ""
+
+
+def release_notes(repo, version, commit):
+    entry = tagged_entry(commit, version.tag)
     root = f"https://github.com/{repo}/blob/{commit}"
     notes = [entry] if entry else []
     notes += [
@@ -461,7 +475,7 @@ def plan_feed(repo, release_id):
     print(f"tag={tag}\ncommit={commit}\nrelease_id={latest['id']}\nmanifest_sha256={manifest_sha256}")
 
 
-def stage_stable_feed(repo, version, private_key, manifest_sha256):
+def stage_stable_feed(repo, version, commit, private_key, manifest_sha256):
     """Prepare the signed Git tree for the verified candidate."""
     ref = "refs/heads/" + feed.BRANCH
     base = remote_refs(ref).get(ref)
@@ -480,7 +494,9 @@ def stage_stable_feed(repo, version, private_key, manifest_sha256):
         require(blob.get("type") == "file" and blob.get("encoding") == "base64", "Invalid existing appcast.")
         previous = base64.b64decode(blob["content"])
     tool_dir = run("prepare-sparkle", [sys.executable, "scripts/sparkle.py"]).stdout.strip()
-    content = feed.signed_feed(Path(tool_dir) / "bin/sign_update", private_key, archive, key, version, repo, logs, previous)
+    entry = tagged_entry(commit, version.tag)
+    content = feed.signed_feed(Path(tool_dir) / "bin/sign_update", private_key, archive, key, version, repo,
+                               logs, previous, entry=entry)
     git = f"repos/{repo}/git"
     message = feed_commit_message(version.tag, manifest_sha256)
     if content == previous:
@@ -542,7 +558,7 @@ def publish(version, commit, manifest_sha256, make_latest, private_key, publishe
     require(candidate is not None, "An existing release candidate is required.")
     hashes, _ = download_candidate(repo, version, commit, candidate)
     require(hashes["release-manifest.json"] == manifest_sha256, "Candidate assets differ from the runtime-verified manifest.")
-    staged_feed = stage_stable_feed(repo, version, private_key, manifest_sha256) if make_latest else None
+    staged_feed = stage_stable_feed(repo, version, commit, private_key, manifest_sha256) if make_latest else None
     current = release_info(repo, tag)
     require(current is not None and current.get("id") == candidate["id"] and current.get("draft") == candidate["draft"],
             "The candidate changed during verification.")

@@ -4,6 +4,14 @@
 <dict>
     <key>CFBundleIdentifier</key><string>com.panion.letsdo.updater</string>
     <key>CFBundleExecutable</key><string>Update</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+        <string>zh-Hant</string>
+        <string>en</string>
+    </array>
+    <key>CFBundleAllowMixedLocalizations</key><true/>
     <key>CFBundleName</key><string>Let’s Do 更新</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
