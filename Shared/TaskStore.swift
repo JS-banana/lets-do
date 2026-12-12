@@ -3,143 +3,6 @@ import Darwin
 import Foundation
 import OSLog
 
-struct NoteRevision: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    let taskID: UUID
-    let body: String
-    let parentIDs: [UUID]
-    let createdAt: Date
-    var formatting: NoteFormatting? = nil
-
-    static func validateGraph(_ revisions: [NoteRevision]) throws {
-        guard cyclic(revisions).isEmpty else { throw AppError.invalid("正文父版本存在循环，未覆盖原记录。") }
-    }
-
-    /// Revisions on a parent cycle or descending from one; empty for a valid history.
-    static func cyclic(_ revisions: [NoteRevision]) -> Set<UUID> {
-        let ids = Set(revisions.map(\.id))
-        var dependencies = Dictionary(uniqueKeysWithValues: revisions.map { ($0.id, Set($0.parentIDs).intersection(ids)) })
-        var children: [UUID: [UUID]] = [:]
-        for revision in revisions { for parent in Set(revision.parentIDs).intersection(ids) { children[parent, default: []].append(revision.id) } }
-        var ready = dependencies.filter { $0.value.isEmpty }.map(\.key)
-        var visited = Set<UUID>()
-        while let id = ready.popLast() {
-            visited.insert(id)
-            for child in children[id, default: []] {
-                dependencies[child]?.remove(id)
-                if dependencies[child]?.isEmpty == true { ready.append(child) }
-            }
-        }
-        return ids.subtracting(visited)
-    }
-}
-
-// Drafts are device-local recovery material, outside the Core Data model.
-struct LocalDraft: Codable, Equatable, Identifiable, Sendable {
-    enum Kind: String, Codable, Sendable { case capture, editor }
-    let formatVersion: Int
-    let id: UUID
-    let taskID: UUID
-    let kind: Kind
-    let title: String
-    let body: String
-    let parentIDs: [UUID]
-    let updatedAt: Date
-    var captureSchedule: TaskSchedule? = nil
-    var formatting: NoteFormatting? = nil
-    var originalTitle: String? = nil
-    /// The capture plan came from a date in the title, so removing that phrase may still change it.
-    var captureScheduleFromTitle: Bool? = nil
-
-    /// Residue of a save whose draft cleanup failed: this exact text and title are already committed.
-    func isCommitted(in task: TaskSnapshot) -> Bool {
-        guard let revision = task.revisions.first(where: { $0.id == id }) else { return false }
-        return revision.body == body && revision.formatting == formatting
-            && TaskStore.titleChange(title, from: task.title) == nil
-    }
-
-    func editorTitle(current: String) -> (text: String, baseline: String, needsChoice: Bool) {
-        guard let originalTitle else {
-            // A legacy draft may contain either a deliberate rename or an old copy.
-            return (title, current, TaskStore.titleChange(title, from: current) != nil)
-        }
-        if TaskStore.titleChange(title, from: originalTitle) == nil {
-            return (current, current, false)
-        }
-        return (title, originalTitle, false)
-    }
-}
-
-struct TaskSnapshot: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    let title: String
-    let createdAt: Date
-    let updatedAt: Date
-    let completedAt: Date?
-    let deletedAt: Date?
-    let schedule: TaskSchedule
-    let currentRevisionID: UUID?
-    let revisions: [NoteRevision]
-
-    var isCompleted: Bool { completedAt != nil }
-    var currentNote: NoteRevision? {
-        revisions.first { $0.id == currentRevisionID } ?? heads.first
-    }
-    var heads: [NoteRevision] {
-        let parents = Set(revisions.flatMap(\.parentIDs))
-        return revisions.filter { !parents.contains($0.id) }.sorted { $0.id.uuidString < $1.id.uuidString }
-    }
-}
-
-struct TaskArchive: Codable, Sendable {
-    let formatVersion: Int
-    let modelVersion: Int
-    let exportedAt: Date
-    let tasks: [TaskSnapshot]
-
-    func encoded() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .millisecondsSince1970
-        let data = try encoder.encode(self)
-        try Self.checkSize(data)
-        return data
-    }
-
-    private static func checkSize(_ data: Data) throws {
-        guard data.count <= 20_000_000 else {
-            throw AppError.invalid("JSON 备份超过 20 MB，无法导出或恢复。原库已保留。")
-        }
-    }
-
-    static func decode(_ data: Data) throws -> Self {
-        try checkSize(data)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        let archive = try decoder.decode(Self.self, from: data)
-        guard archive.formatVersion == 1, (1...StoreSession.modelVersion).contains(archive.modelVersion) else {
-            throw AppError.invalid("备份版本不受支持；原库未改动。")
-        }
-        guard Set(archive.tasks.map(\.id)).count == archive.tasks.count else {
-            throw AppError.invalid("备份存在重复任务 UUID；未导入。")
-        }
-        var revisionIDs = Set<UUID>()
-        for task in archive.tasks {
-            _ = try TaskStore.validTitle(task.title)
-            _ = try task.schedule.validated()
-            for revision in task.revisions {
-                guard revision.taskID == task.id, revision.body.utf8.count <= 1_000_000,
-                      !revision.parentIDs.contains(revision.id), revisionIDs.insert(revision.id).inserted else {
-                    throw AppError.invalid("正文版本内容或身份无效；未导入。")
-                }
-                _ = try revision.formatting?.validated(for: revision.body)
-            }
-            try NoteRevision.validateGraph(task.revisions)
-        }
-        return archive
-    }
-}
-
 // Main-queue contexts stay here. Views and intents receive only value snapshots/UUIDs.
 @MainActor
 final class TaskStore {
@@ -153,6 +16,8 @@ final class TaskStore {
     private var callbackGeneration = UUID()
     var onChange: (() -> Void)?
     var onHistoryReadFailure: (() -> Void)?
+    // The V3 column and existing backups remain compatible without migrating the store.
+    private static let bookmarkAttribute = "queuedForAIAt"
     private static let logger = Logger(subsystem: "com.panion.letsdo", category: "store")
 
     private var context: NSManagedObjectContext {
@@ -270,6 +135,14 @@ final class TaskStore {
         modelLease = nil
     }
 
+    /// Use the same stable representative for duplicate physical records
+    /// in the transaction result and in a later snapshot.
+    private func primary(_ records: [NSManagedObject]) -> NSManagedObject? {
+        records.min {
+            ($0.value(forKey: "recordKey") as? String ?? "") < ($1.value(forKey: "recordKey") as? String ?? "")
+        }
+    }
+
     private func matching(_ id: UUID) throws -> [NSManagedObject] {
         let request = NSFetchRequest<NSManagedObject>(entityName: "TaskItem")
         request.predicate = NSPredicate(format: "id == %@", id as NSUUID)
@@ -317,7 +190,7 @@ final class TaskStore {
 
     @discardableResult
     func createTask(id: UUID, title: String, schedule: TaskSchedule = .none,
-                    body: String = "", formatting: NoteFormatting? = nil) throws -> UUID {
+                    body: String = "", formatting: NoteFormatting? = nil, bookmarked: Bool = false) throws -> UUID {
         let title = try Self.validTitle(title)
         let scheduleData = try JSONEncoder().encode(schedule.validated())
         guard body.utf8.count <= 1_000_000 else { throw AppError.invalid("正文超过 1 MB，当前输入已保留。") }
@@ -330,6 +203,7 @@ final class TaskStore {
             item.setValue(title, forKey: "title")
             item.setValue(Date(), forKey: "createdAt")
             item.setValue(Date(), forKey: "updatedAt")
+            if bookmarked { item.setValue(Date(), forKey: Self.bookmarkAttribute) }
             item.setValue(String(data: scheduleData, encoding: .utf8), forKey: "scheduleJSON")
             if !body.isEmpty {
                 try appendNote(in: context, tasks: [item], taskID: id, id: id,
@@ -342,6 +216,14 @@ final class TaskStore {
     func updateTitle(id: UUID, title: String) throws {
         let title = try Self.validTitle(title)
         try mutate("task.title", id: id) { $0.setValue(title, forKey: "title") }
+    }
+
+    func setBookmarked(id: UUID, bookmarked: Bool) throws {
+        let date = bookmarked ? Date() : nil
+        try mutate("task.bookmark", id: id) { item in
+            if bookmarked, item.value(forKey: Self.bookmarkAttribute) != nil { return }
+            item.setValue(date, forKey: Self.bookmarkAttribute)
+        }
     }
 
     func scheduleTask(id: UUID, schedule: TaskSchedule) throws {
@@ -415,23 +297,26 @@ final class TaskStore {
             let tasks = try matching(taskID)
             guard !tasks.isEmpty else { throw AppError.missingTask }
             guard tasks.allSatisfy({ $0.value(forKey: "deletedAt") == nil }) else { throw AppError.trashed }
-            try appendNote(in: context, tasks: tasks, taskID: taskID, id: id,
+            _ = try appendNote(in: context, tasks: tasks, taskID: taskID, id: id,
                            body: body, formatting: formatting, parents: parentIDs)
         }
     }
 
+    /// Return the committed title and note directly. A later list refresh
+    /// can fail independently and must not roll the editor back.
+    @discardableResult
     func updateContent(id: UUID, title: String?, revisionID: UUID, body: String,
-                       formatting: NoteFormatting?, parentIDs: [UUID]) throws {
+                       formatting: NoteFormatting?, parentIDs: [UUID]) throws -> (title: String, note: NoteRevision?) {
         let title = try title.map(Self.validTitle)
         guard body.utf8.count <= 1_000_000 else { throw AppError.invalid("正文超过 1 MB，当前输入已保留。") }
         let formatting = try formatting?.validated(for: body)
-        try write("task.edit", id: id) { context in
+        return try write("task.edit", id: id) { context in
             let tasks = try matching(id)
-            guard !tasks.isEmpty else { throw AppError.missingTask }
+            guard let primary = primary(tasks) else { throw AppError.missingTask }
             guard tasks.allSatisfy({ $0.value(forKey: "deletedAt") == nil }) else { throw AppError.trashed }
             let request = NSFetchRequest<NSManagedObject>(entityName: "TaskNoteRevision")
             request.predicate = NSPredicate(format: "taskID == %@", id as NSUUID)
-            let notes = try context.fetch(request).map { try readRevision($0) }
+            var notes = try context.fetch(request).map { try readRevision($0) }
             let parents = Set(parentIDs)
             let baseline = parents.count == 1 ? notes.first { parents.contains($0.id) } : nil
             // Compare with the editor's parent, rather than overwriting a new remote head
@@ -444,15 +329,23 @@ final class TaskStore {
                     task.setValue(Date(), forKey: "updatedAt")
                 }
             }
-            if noteChanged {
-                try appendNote(in: context, tasks: tasks, taskID: id, id: revisionID,
-                               body: body, formatting: formatting, parents: parentIDs)
+            if noteChanged, let added = try appendNote(in: context, tasks: tasks, taskID: id, id: revisionID,
+                                                       body: body, formatting: formatting, parents: parentIDs,
+                                                       existingNotes: notes) {
+                notes.append(added)
             }
+            guard let savedTitle = primary.value(forKey: "title") as? String else {
+                throw AppError.invalid("任务缺少标题，未覆盖原记录。")
+            }
+            let current = primary.value(forKey: "currentRevisionID") as? UUID
+            return (savedTitle, NoteRevision.current(in: notes, preferred: current))
         }
     }
 
+    @discardableResult
     private func appendNote(in context: NSManagedObjectContext, tasks: [NSManagedObject], taskID: UUID,
-                            id: UUID, body: String, formatting: NoteFormatting?, parents: [UUID]) throws {
+                            id: UUID, body: String, formatting: NoteFormatting?, parents: [UUID],
+                            existingNotes: [NoteRevision]? = nil) throws -> NoteRevision? {
         guard body.utf8.count <= 1_000_000, !parents.contains(id) else {
             throw AppError.invalid("正文超过 1 MB 或父版本无效。")
         }
@@ -466,29 +359,32 @@ final class TaskStore {
             guard existing.allSatisfy({ $0.taskID == taskID && $0.body == body && $0.formatting == formatting && Set($0.parentIDs) == Set(parents) }) else {
                 throw AppError.invalid("相同正文版本 UUID 的内容不同，未覆盖。")
             }
-            return
+            return nil
         }
         request.predicate = NSPredicate(format: "taskID == %@", taskID as NSUUID)
+        let notes = try existingNotes ?? context.fetch(request).map { try readRevision($0) }
         var previous: [UUID: NoteRevision] = [:]
-        for value in try context.fetch(request).map({ try readRevision($0) }) {
+        for value in notes {
             if let old = previous[value.id], old.body != value.body || old.formatting != value.formatting || Set(old.parentIDs) != Set(value.parentIDs) {
                 throw AppError.invalid("正文身份冲突；原记录保留。")
             }
             previous[value.id] = value
         }
-        try NoteRevision.validateGraph(Array(previous.values) + [NoteRevision(id: id, taskID: taskID, body: body, parentIDs: parents, createdAt: Date(), formatting: formatting)])
+        let added = NoteRevision(id: id, taskID: taskID, body: body, parentIDs: parents, createdAt: Date(), formatting: formatting)
+        try NoteRevision.validateGraph(Array(previous.values) + [added])
         let revision = NSEntityDescription.insertNewObject(forEntityName: "TaskNoteRevision", into: context)
         revision.setValue(id, forKey: "id")
         revision.setValue(taskID, forKey: "taskID")
         revision.setValue(body, forKey: "body")
         revision.setValue(formattingJSON, forKey: "formattingJSON")
-        revision.setValue(Date(), forKey: "createdAt")
+        revision.setValue(added.createdAt, forKey: "createdAt")
         revision.setValue(String(data: try JSONEncoder().encode(parents), encoding: .utf8), forKey: "parentIDsJSON")
         revision.setValue(tasks.first, forKey: "task")
         for task in tasks {
             task.setValue(id, forKey: "currentRevisionID")
             task.setValue(Date(), forKey: "updatedAt")
         }
+        return added
     }
 
     private func readRevision(_ note: NSManagedObject) throws -> NoteRevision {
@@ -514,6 +410,27 @@ final class TaskStore {
         var unreadableCount: Int { unreadableIDs.count + anonymousTasks }
     }
 
+    /// The main app is the only reader allowed before the first snapshot
+    /// has been verified. The extension stays blocked until both reads pass.
+    func startMainSession() throws -> ReadableTasks {
+        guard !isExtension else { throw AppError.unavailable("请先打开主应用。") }
+        if let session {
+            guard session.namespace == directory.lastPathComponent else {
+                throw AppError.unavailable("任务库与启动会话不匹配。")
+            }
+            return try session.activate(at: directory.deletingLastPathComponent()) {
+                try mergeHistory()
+                let snapshot = try fetchSnapshots(strict: false)
+                guard !snapshot.tasks.isEmpty || snapshot.unreadableCount == 0 else {
+                    throw AppError.unavailable("任务库中的任务都无法读取，可能来自更新的版本或已经损坏；没有写入。")
+                }
+                return snapshot
+            }
+        }
+        try consumeHistory()
+        return try readableSnapshots()
+    }
+
     /// Strict read for backups, upgrades and checks: any unreadable record fails the whole read.
     func snapshots() throws -> [TaskSnapshot] {
         try readSnapshots(strict: true).tasks
@@ -528,6 +445,10 @@ final class TaskStore {
     private func readSnapshots(strict: Bool) throws -> ReadableTasks {
         let access = try sessionAccess()
         defer { withExtendedLifetime(access) {} }
+        return try fetchSnapshots(strict: strict)
+    }
+
+    private func fetchSnapshots(strict: Bool) throws -> ReadableTasks {
         let context = try context
         context.refreshAllObjects()
         var anonymous = 0        // task records without a task UUID
@@ -580,11 +501,8 @@ final class TaskStore {
         }
         var results: [TaskSnapshot] = []
         for (id, group) in groups where !broken.contains(id) {
-            // The record key provides a stable choice among physical duplicates.
-            let object = group.sorted {
-                ($0.value(forKey: "recordKey") as? String ?? "") < ($1.value(forKey: "recordKey") as? String ?? "")
-            }[0]
-            guard let title = object.value(forKey: "title") as? String,
+            guard let object = primary(group),
+                  let title = object.value(forKey: "title") as? String,
                   let createdAt = object.value(forKey: "createdAt") as? Date,
                   let updatedAt = object.value(forKey: "updatedAt") as? Date,
                   let scheduleJSON = object.value(forKey: "scheduleJSON") as? String else {
@@ -598,7 +516,8 @@ final class TaskStore {
                                         completedAt: object.value(forKey: "completedAt") as? Date,
                                         deletedAt: group.compactMap { $0.value(forKey: "deletedAt") as? Date }.min(),
                                         schedule: schedule, currentRevisionID: object.value(forKey: "currentRevisionID") as? UUID,
-                                        revisions: (revisionsByTask[id] ?? []).sorted { $0.id.uuidString < $1.id.uuidString }))
+                                        revisions: (revisionsByTask[id] ?? []).sorted { $0.id.uuidString < $1.id.uuidString },
+                                        bookmarkedAt: object.value(forKey: Self.bookmarkAttribute) as? Date))
         }
         // Report only tasks that exist; notes without a task do not constitute a task.
         let tasks = results.sorted { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt < $1.createdAt }
@@ -633,6 +552,7 @@ final class TaskStore {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let data = try JSONEncoder().encode(draft)
+        try LocalDraft.checkSize(data)
         let url = folder.appendingPathComponent(draft.id.uuidString + ".json")
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
@@ -646,7 +566,7 @@ final class TaskStore {
         return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }.map { url in
                 let data = try Data(contentsOf: url)
-                guard data.count <= 2_000_000 else { throw AppError.invalid("草稿异常过大；原文件保留。") }
+                try LocalDraft.checkSize(data)
                 let draft = try JSONDecoder().decode(LocalDraft.self, from: data)
                 guard draft.formatVersion == 1, url.deletingPathExtension().lastPathComponent == draft.id.uuidString else {
                     throw AppError.invalid("草稿版本或身份不匹配；原文件保留。")
@@ -679,6 +599,7 @@ final class TaskStore {
                 }
                 item.setValue(task.completedAt, forKey: "completedAt")
                 item.setValue(task.deletedAt, forKey: "deletedAt")
+                item.setValue(task.bookmarkedAt, forKey: Self.bookmarkAttribute)
                 item.setValue(task.currentRevisionID, forKey: "currentRevisionID")
                 item.setValue(String(data: try JSONEncoder().encode(task.schedule), encoding: .utf8), forKey: "scheduleJSON")
                 for note in task.revisions {
@@ -698,6 +619,10 @@ final class TaskStore {
     func consumeHistory() throws {
         let access = try sessionAccess()
         defer { withExtendedLifetime(access) {} }
+        try mergeHistory()
+    }
+
+    private func mergeHistory() throws {
         let context = try context
         let request = NSPersistentHistoryChangeRequest.fetchHistory(after: token)
         guard let result = try context.execute(request) as? NSPersistentHistoryResult,

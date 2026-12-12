@@ -1,32 +1,130 @@
 import SwiftUI
 
+struct TaskCompletionButton: View {
+    let task: TaskSnapshot
+    var compact = false
+    let complete: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: complete) {
+            ZStack {
+                if task.isCompleted {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(AppStyle.accentText(colorScheme))
+                } else {
+                    Image(systemName: "circle")
+                        .foregroundStyle(hovered ? AppStyle.accentText(colorScheme) : Color.secondary)
+                }
+            }
+            .font(.system(size: compact ? 15 : 18, weight: .light))
+            .frame(width: compact ? 21 : 28, height: compact ? 22 : 32)
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: task.isCompleted)
+        }
+        .buttonStyle(.plain)
+        .disabled(task.deletedAt != nil)
+        .onHover { hovered = $0 }
+        .help(task.isCompleted ? "设为未完成" : "完成任务")
+        .accessibilityLabel(task.isCompleted ? "设为未完成：\(task.title)" : "完成：\(task.title)")
+    }
+}
+
 struct TaskAgendaRow: View {
     let task: TaskSnapshot
+    var selected = false
+    var showSchedule = false
+    var showBookmark = true
+    var previewQuery = ""
+    var reschedule: ((TaskSchedule) -> Bool)?
     let complete: () -> Void
     let open: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.taskTypeface) private var typeface
+    @State private var hovered = false
+    @State private var choosingDate = false
+    @FocusState private var dateFocused: Bool
+
+    private var scheduleLabel: String {
+        task.schedule == .none ? "未安排" : AppStyle.scheduleLabel(task.schedule)
+    }
+
+    private var notePreview: String? {
+        guard let body = task.currentNote?.body, !body.isEmpty else { return nil }
+        return TaskWritingText.previewLine(in: body, matching: previewQuery)
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Button(action: complete) {
-                Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20, weight: .light))
-                    .foregroundStyle(task.isCompleted ? AppStyle.accentText(colorScheme) : .secondary)
-                    .frame(minWidth: 44, minHeight: 44)
-            }.buttonStyle(.plain)
-                .accessibilityLabel(task.isCompleted ? "设为未完成：\(task.title)" : "完成：\(task.title)")
+        HStack(alignment: .top, spacing: 8) {
+            TaskCompletionButton(task: task, complete: complete)
             Button(action: open) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(task.title).font(.body.weight(.medium)).strikethrough(task.isCompleted)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(task.title).font(typeface.title())
                         .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                        .strikethrough(task.isCompleted)
+                        .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let body = task.currentNote?.body, !body.isEmpty {
-                        Text(body.replacingOccurrences(of: "\n", with: " ")).font(.subheadline)
-                            .foregroundStyle(.secondary).lineLimit(2)
+                    if let notePreview {
+                        Text(notePreview)
+                            .font(typeface.note(size: 12, fallback: .callout)).foregroundStyle(.secondary).lineLimit(reschedule == nil ? 2 : 1)
                     }
-                }.frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("打开任务：\(task.title)")
-                .accessibilityIdentifier("day-task-\(task.id.uuidString)")
-        }.padding(.vertical, 8).overlay(alignment: .bottom) { Divider().padding(.leading, 42) }
+                    if task.heads.count > 1 {
+                        Label("\(task.heads.count) 个正文分支", systemImage: "arrow.triangle.branch")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开任务：\(task.title)")
+            .accessibilityValue(scheduleLabel)
+            .accessibilityIdentifier("day-task-\(task.id.uuidString)")
+
+            if showBookmark && task.isBookmarked && !task.isCompleted && task.deletedAt == nil {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 11)).foregroundStyle(AppStyle.accentText(colorScheme))
+                    .frame(height: 32)
+                    .help("已加入备选").accessibilityLabel("已加入备选")
+            }
+            if let reschedule {
+                Button { choosingDate = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "calendar").accessibilityHidden(true)
+                        if showSchedule { Text(scheduleLabel).lineLimit(2) }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(choosingDate || dateFocused ? AppStyle.accentText(colorScheme) : Color.secondary)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 28, minHeight: 32)
+                    .opacity(showSchedule || hovered || choosingDate || dateFocused ? 1 : 0)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focused($dateFocused)
+                .help("调整日期")
+                .accessibilityLabel("调整日期：\(task.title)")
+                .accessibilityValue(scheduleLabel)
+                .accessibilityIdentifier("schedule-\(task.id.uuidString)")
+                .popover(isPresented: $choosingDate) {
+                    TaskDatePopover(schedule: task.schedule, apply: reschedule, close: { choosingDate = false })
+                }
+            } else if showSchedule {
+                Text(scheduleLabel).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                    .frame(minHeight: 32)
+            }
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 6)
+        .background {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(selected || choosingDate ? AppStyle.accent.opacity(0.10) : Color.primary.opacity(hovered ? 0.038 : 0))
+        }
+        .overlay(alignment: .bottom) {
+            Divider().opacity(hovered || selected ? 0 : 0.48).padding(.leading, 42).padding(.trailing, 8)
+        }
+        .onHover { hovered = $0 }
     }
 }

@@ -12,17 +12,19 @@ struct WidgetGalleryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("桌面小组件").font(.title2.weight(.semibold))
+                Text("小组件预览").font(.title2.weight(.semibold))
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            HStack {
+            HStack(spacing: 10) {
+                Text("内容").fixedSize()
                 Picker("内容", selection: $mode) {
                     Text("今天").tag(CalendarWidgetMode.today)
                     Text("本周计划").tag(CalendarWidgetMode.week)
                     Text("月历总览").tag(CalendarWidgetMode.month)
-                }.pickerStyle(.segmented).frame(width: 230)
-                Spacer()
+                }.labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent).fixedSize()
+                Spacer(minLength: 16)
+                Text("尺寸").fixedSize()
                 Picker("尺寸", selection: $family) {
                     if mode == .today { Text("小号").tag(WidgetFamily.systemSmall) }
                     if mode != .month { Text("中号").tag(WidgetFamily.systemMedium) }
@@ -30,19 +32,17 @@ struct WidgetGalleryView: View {
                         Text("大号").tag(WidgetFamily.systemLarge)
                         Text("宽版").tag(WidgetFamily.systemExtraLarge)
                     }
-                }.pickerStyle(.segmented).frame(width: 190)
+                }.labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent).fixedSize()
             }
-            WidgetCalendarView(date: Date(), tasks: model.active.map {
-                CalendarTask(id: $0.id, title: $0.title, schedule: $0.schedule, isCompleted: $0.isCompleted, preview: $0.currentNote?.body ?? "")
-            }, mode: mode, family: family, complete: { id in
-                model.perform { try $0.setCompleted(id: id, completed: true) }
-            })
+            WidgetCalendarView(date: Date(), tasks: model.active.map(CalendarTask.init(widgetTask:)), mode: mode, family: family,
+               message: model.unreadableTasks > 0 ? "\(model.unreadableTasks) 条任务暂不可读" : "",
+               unavailable: !model.loaded, isPreview: true)
             .frame(width: family == .systemSmall ? 164 : family == .systemExtraLarge ? 704 : 344,
                    height: family == .systemMedium || family == .systemSmall ? 164 : 344)
             .background(AppStyle.surface(colorScheme), in: RoundedRectangle(cornerRadius: 20))
             .environment(\.openURL, OpenURLAction { url in open(url); return .handled })
             .frame(maxWidth: .infinity)
-            Text("在桌面上右键，选择「编辑小组件」，搜索 Let’s Do 即可添加。").font(.callout).foregroundStyle(.secondary)
+            Text("这里仅预览布局，点圆圈不会完成任务。点任务标题可打开详情。").font(.callout).foregroundStyle(.secondary)
         }
         .padding(24).frame(width: 768)
         .background(AppStyle.canvas(colorScheme))

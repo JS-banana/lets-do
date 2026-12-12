@@ -1,302 +1,289 @@
 import SwiftUI
 
+struct MonthGridMetrics {
+    let rowHeight: CGFloat
+
+    init(height: CGFloat, weeks: Int) {
+        rowHeight = max(0, height) / CGFloat(max(1, weeks))
+    }
+
+    var headerHeight: CGFloat { rowHeight < 76 ? 28 : 30 }
+    private var available: CGFloat { max(0, rowHeight - headerHeight - 2) }
+    var laneCount: Int { Int(available / 19) }
+    var laneHeight: CGFloat { min(22, available / CGFloat(max(1, laneCount))) }
+}
+
+/// A week can straddle two months. Show its pending tasks in both overviews without
+/// placing them on a particular day or changing the schedule.
+struct MonthPendingWeeks {
+    let counts: [Day: Int]
+    var total: Int { counts.values.reduce(0, +) }
+
+    init<Item: ScheduledTask>(month: Day, tasks: [Item]) {
+        let prefix = month.rawValue.prefix(7)
+        var result: [Day: Int] = [:]
+        var seen = Set<UUID>()
+        for task in tasks where !task.isCompleted {
+            guard case .week(let monday) = task.schedule,
+                  let sunday = monday.addingIfPossible(days: 6),
+                  monday.rawValue.prefix(7) == prefix || sunday.rawValue.prefix(7) == prefix,
+                  seen.insert(task.id).inserted else { continue }
+            result[monday, default: 0] += 1
+        }
+        counts = result
+    }
+
+    /// Switching back to month view should keep the month that opened the list.
+    static func focusDay(for monday: Day, selectedDay: Day) -> Day {
+        if selectedDay.weekStart == monday { return selectedDay }
+        if selectedDay.rawValue.prefix(7) == monday.rawValue.prefix(7) { return monday }
+        return (try? Day(String(selectedDay.rawValue.prefix(7)) + "-01")) ?? selectedDay
+    }
+}
+
 struct MonthView: View {
+    static let weekdayHeaderHeight: CGFloat = 32
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
     @Binding var selectedDay: Day
     let create: (Day) -> Void
     let inspectDay: (Day) -> Void
-    @State private var draggingTaskID: UUID?
-    @State private var hoveredDay: Day?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var month: Day { Self.monthContaining(selectedDay) }
-
-    private static let macSegmentTop: CGFloat = 34
-    private static let macLaneHeight: CGFloat = 22
-
-    private var layout: MonthLayout {
-        MonthLayout.make(
-            month: month,
-            tasks: model.active.map {
-                CalendarTask(id: $0.id, title: $0.title, schedule: $0.schedule, isCompleted: $0.isCompleted)
-            },
-            timeZone: .current,
-            visibleLaneCount: visibleMonthLanes
-        )
-    }
-
-    private var visibleMonthLanes: Int {
-        2
-    }
-
-    private var today: Day {
-        Day(date: Date(), timeZone: .current)
-    }
+    let openTask: (UUID) -> Void
 
     var body: some View {
-        Group {
-        macBody
-        }
-    }
-
-    private var weekdayHeader: some View {
-        HStack(spacing: 0) {
-            ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
-                Text(day)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityHidden(true)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("星期一至星期日")
-    }
-
-    private var macBody: some View {
-        let currentLayout = layout
+        let active = model.active
+        let tasks = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
         return VStack(spacing: 0) {
-            weekdayHeader.padding(.horizontal, 16).padding(.vertical, 6)
-            GeometryReader { geometry in
-                let weekCount = currentLayout.days.count / 7
-                let rowHeight = max(96, min(132, (geometry.size.height - 16) / CGFloat(weekCount)))
-                WorkspaceScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(0..<weekCount, id: \.self) { week in
-                            weekRow(layout: currentLayout, week: week, rowHeight: rowHeight)
-                        }
-                    }
-                    .coordinateSpace(name: "monthGrid")
-                    .background(AppStyle.surface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(Color.secondary.opacity(0.16), lineWidth: 0.5)
-                            .allowsHitTesting(false)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
+            HStack(spacing: 0) {
+                ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
+                    Text("周" + day)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
                 }
             }
+            .frame(height: Self.weekdayHeaderHeight)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("星期一至星期日")
+
+            GeometryReader { geometry in
+                let layout = MonthLayout.make(month: selectedDay, tasks: active, timeZone: .current,
+                                              prioritizeUnfinished: true) { weeks in
+                    MonthGridMetrics(height: geometry.size.height, weeks: weeks).laneCount
+                }
+                let metrics = MonthGridMetrics(height: geometry.size.height, weeks: layout.days.count / 7)
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    MonthGrid(model: model, selectedDay: $selectedDay, create: create, inspectDay: inspectDay, openTask: openTask,
+                              today: Day(date: context.date, timeZone: .current), layout: layout, tasks: tasks,
+                              columnWidth: geometry.size.width / 7, metrics: metrics)
+                }
+            }
+            .background(AppStyle.surface(colorScheme))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
         }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 18)
         .background(AppStyle.canvas(colorScheme).ignoresSafeArea())
         .accessibilityIdentifier("monthCalendar")
     }
 
-    private func weekRow(layout: MonthLayout, week: Int, rowHeight: CGFloat) -> some View {
-        let days = Array(layout.days[(week * 7)..<(week * 7 + 7)])
-        let segments = layout.segments.filter { $0.weekStart == days[0] && $0.lane < layout.visibleLaneCount }
-        return GeometryReader { geometry in
-            let width = geometry.size.width / 7
-            weekRowContent(
-                layout: layout,
-                days: days,
-                segments: segments,
-                width: width,
-                gridWidth: geometry.size.width,
-                rowHeight: rowHeight
-            )
-            .dropDestination(for: String.self) { values, point in
-                guard width > 0,
-                      let value = values.first, let id = UUID(uuidString: value),
-                      model.active.contains(where: { $0.id == id }) else { return false }
-                let column = min(6, max(0, Int(point.x / width)))
-                selectedDay = days[column]
-                model.move(id: id, to: days[column])
-                return true
+    static func shiftedMonth(from day: Day, by offset: Int) -> Day? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        guard let date = calendar.date(byAdding: .month, value: offset, to: day.date(in: .gmt)),
+              let year = calendar.dateComponents([.year], from: date).year, (1...9999).contains(year),
+              calendar.component(.era, from: date) == 1 else { return nil }
+        let result = Day(date: date, timeZone: .gmt)
+        return result.supportsCalendarGrid ? result : nil
+    }
+}
+
+/// Hovering and dragging only update this grid, without laying out the month's tasks again.
+private struct MonthGrid: View {
+    let model: AppModel
+    @Binding var selectedDay: Day
+    let create: (Day) -> Void
+    let inspectDay: (Day) -> Void
+    let openTask: (UUID) -> Void
+    let today: Day
+    let layout: MonthLayout
+    let tasks: [UUID: TaskSnapshot]
+    let columnWidth: CGFloat
+    let metrics: MonthGridMetrics
+    private var rowHeight: CGFloat { metrics.rowHeight }
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.taskTypeface) private var typeface
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredDay: Day?
+    @State private var dropDay: Day?
+    @State private var draggingTaskID: UUID?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<(layout.days.count / 7), id: \.self) { week in
+                weekRow(week)
             }
         }
-        .frame(height: rowHeight)
+        .coordinateSpace(name: "monthGrid")
+        .dropDestination(for: String.self) { values, point in
+            guard let value = values.first, let id = UUID(uuidString: value), tasks[id] != nil,
+                  let day = day(at: point) else { return false }
+            selectedDay = day
+            model.move(id: id, to: day)
+            return true
+        }
     }
 
-    private func weekRowContent(
-        layout: MonthLayout,
-        days: [Day],
-        segments: [MonthSegment],
-        width: CGFloat,
-        gridWidth: CGFloat,
-        rowHeight: CGFloat
-    ) -> some View {
-        ZStack(alignment: .topLeading) {
+    private func weekRow(_ week: Int) -> some View {
+        let days = layout.days[(week * 7)..<(week * 7 + 7)]
+        let segments = layout.segments.filter { $0.weekStart == days.first && $0.lane < layout.visibleLaneCount }
+        return ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 ForEach(days) { day in
-                    macDayCell(day, width: width, layout: layout, rowHeight: rowHeight)
+                    dayCell(day, weekend: day >= days[week * 7 + 5])
                 }
             }
-
             ForEach(segments) { segment in
-                calendarSegment(
-                    segment,
-                    days: days,
-                    width: width,
-                    gridWidth: gridWidth,
-                    allDays: layout.days,
-                    rowHeight: rowHeight
-                )
+                if let task = tasks[segment.taskID] { calendarSegment(segment, task: task) }
             }
         }
+        .frame(height: rowHeight, alignment: .top)
     }
 
-    @ViewBuilder
-    private func calendarSegment(
-        _ segment: MonthSegment,
-        days: [Day],
-        width: CGFloat,
-        gridWidth: CGFloat,
-        allDays: [Day],
-        rowHeight: CGFloat
-    ) -> some View {
-        if let task = model.active.first(where: { $0.id == segment.taskID }) {
+    private func calendarSegment(_ segment: MonthSegment, task: TaskSnapshot) -> some View {
+        Button { openTask(task.id) } label: {
             HStack(spacing: 3) {
                 if segment.continuesBefore {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 8, weight: .semibold))
+                    Image(systemName: "chevron.left").font(.system(size: 8, weight: .semibold))
+                }
+                if task.isCompleted {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold))
                 }
                 Text(task.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(typeface.title(size: 12))
                     .lineLimit(1)
-                    .strikethrough(task.isCompleted)
                 Spacer(minLength: 0)
                 if segment.continuesAfter {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
                 }
             }
             .padding(.horizontal, 5)
-            .frame(height: 20)
-            .frame(width: max(1, width * CGFloat(segment.dayCount) - 6))
+            .frame(width: max(1, columnWidth * CGFloat(segment.dayCount) - 8), height: metrics.laneHeight - 2)
             .foregroundStyle(task.isCompleted ? Color.secondary : Color.primary)
             .background(
-                task.isCompleted ? Color.secondary.opacity(0.10) : AppStyle.scheduleAccent(task.schedule).opacity(0.12),
+                task.isCompleted ? Color.secondary.opacity(0.08)
+                    : AppStyle.scheduleAccent(task.schedule).opacity(colorScheme == .dark ? 0.24 : 0.13),
                 in: RoundedRectangle(cornerRadius: 4)
             )
             .contentShape(Rectangle())
-            .onTapGesture { model.selection = task.id }
-            .gesture(
-                DragGesture(minimumDistance: 8, coordinateSpace: .named("monthGrid"))
-                    .onChanged { _ in draggingTaskID = task.id }
-                    .onEnded { value in
-                        draggingTaskID = nil
-                        let point = value.location
-                        guard point.x >= 0,
-                              point.x < gridWidth,
-                              point.y >= 0,
-                              point.y < CGFloat(allDays.count / 7) * rowHeight else { return }
-                        let index = Int(point.y / rowHeight) * 7 + Int(point.x / width)
-                        guard allDays.indices.contains(index) else { return }
-                        selectedDay = allDays[index]
-                        model.selection = task.id
-                        model.move(id: task.id, to: selectedDay)
-                    }
-            )
-            .opacity(draggingTaskID == task.id ? 0.5 : 1)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(task.title)，\(AppStyle.scheduleLabel(task.schedule))")
-            .accessibilityHint("打开任务详情")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { model.selection = task.id }
-            .accessibilityIdentifier("segment-\(task.id.uuidString)-\(days[0].rawValue)")
-            .offset(
-                x: width * CGFloat(segment.startColumn) + 3,
-                y: Self.macSegmentTop + Self.macLaneHeight * CGFloat(segment.lane)
-            )
         }
+        .buttonStyle(.plain)
+        .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .named("monthGrid"))
+            .onChanged { value in
+                draggingTaskID = task.id
+                dropDay = day(at: value.location)
+            }
+            .onEnded { value in
+                draggingTaskID = nil
+                dropDay = nil
+                guard let day = day(at: value.location) else { return }
+                selectedDay = day
+                model.move(id: task.id, to: day)
+            })
+        .opacity(draggingTaskID == task.id ? 0.5 : 1)
+        .help(task.title)
+        .accessibilityLabel("\(task.title)，\(AppStyle.scheduleLabel(task.schedule))" + (task.isCompleted ? "，已完成" : ""))
+        .accessibilityHint("打开任务详情")
+        .accessibilityIdentifier("segment-\(task.id.uuidString)-\(segment.weekStart.rawValue)")
+        .offset(x: columnWidth * CGFloat(segment.startColumn) + 4,
+                y: metrics.headerHeight + metrics.laneHeight * CGFloat(segment.lane))
     }
 
-    private func macDayCell(_ day: Day, width: CGFloat, layout: MonthLayout, rowHeight: CGFloat) -> some View {
-        let isCurrentMonth = String(day.rawValue.prefix(7)) == String(month.rawValue.prefix(7))
+    private func day(at point: CGPoint) -> Day? {
+        guard columnWidth > 0, rowHeight > 0, point.x >= 0, point.y >= 0,
+              point.x < columnWidth * 7, point.y < rowHeight * CGFloat(layout.days.count / 7) else { return nil }
+        let index = Int(point.y / rowHeight) * 7 + Int(point.x / columnWidth)
+        guard layout.days.indices.contains(index), layout.days[index].supportsCalendarGrid else { return nil }
+        return layout.days[index]
+    }
+
+    private func dayCell(_ day: Day, weekend: Bool) -> some View {
+        let isCurrentMonth = day.rawValue.prefix(7) == selectedDay.rawValue.prefix(7)
         let isSelected = day == selectedDay
         let isToday = day == today
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                selectedDay = day
-                inspectDay(day)
-            } label: {
+        let hidden = layout.hiddenCounts[day] ?? 0
+        return HStack(spacing: 0) {
+            Button { openDay(day) } label: {
                 Text(String(Int(day.rawValue.suffix(2))!))
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(isToday ? Color.white : (isCurrentMonth ? Color.primary : Color.secondary))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 23, height: 23)
                     .background {
-                        if isToday {
-                            Circle().fill(AppStyle.accent)
-                        } else if isSelected {
-                            Circle().strokeBorder(AppStyle.accentText(colorScheme).opacity(0.6), lineWidth: 1)
-                        }
+                        if isToday { Circle().fill(AppStyle.accent) }
+                        else if isSelected { Circle().strokeBorder(AppStyle.accentText(colorScheme), lineWidth: 1) }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(6)
+                    .padding(.leading, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .onHover { updateHover(for: day, inside: $0) }
-            .accessibilityLabel(dayAccessibilityLabel(day, isToday: isToday, isSelected: isSelected))
-            .accessibilityHint("选择这一天并查看当天任务")
+            .accessibilityLabel(AppStyle.dayLabel(day) + "，" + AppStyle.weekdayLabel(day) + (isToday ? "，今天" : ""))
+            .accessibilityHint("查看当天任务")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .help("选择\(AppStyle.dayLabel(day))")
+            .help("查看\(AppStyle.dayLabel(day))的任务")
             .accessibilityIdentifier("day-\(day.rawValue)")
-            .contextMenu { Button("在这一天新建任务") { create(day) } }
-
-            Spacer(minLength: 0)
-
-            if let count = layout.hiddenCounts[day], count > 0 {
-                Button("+\(count)") {
-                    selectedDay = day
-                    inspectDay(day)
+            .contextMenu { Button("在这一天新建任务") { selectedDay = day; create(day) } }
+            if hidden > 0 {
+                Button { openDay(day) } label: {
+                    Text("+\(hidden)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .foregroundStyle(AppStyle.accentText(colorScheme))
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 26, minHeight: 26)
+                        .contentShape(Rectangle())
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AppStyle.accentText(colorScheme))
                 .buttonStyle(.plain)
-                .help("打开当天完整任务")
-                .padding(5)
-                .accessibilityLabel("\(AppStyle.dayLabel(day))有\(count)个未显示任务")
+                .help("还有 \(hidden) 项，查看当天全部任务")
+                .accessibilityLabel("\(AppStyle.dayLabel(day))有\(hidden)个未显示任务")
                 .accessibilityHint("打开当天完整任务")
                 .accessibilityIdentifier("overflow-\(day.rawValue)")
             }
         }
-        .frame(width: width, height: rowHeight)
+        .frame(width: columnWidth, height: metrics.headerHeight)
+        .onHover { updateHover(for: day, inside: $0) }
+        .frame(height: rowHeight, alignment: .top)
         .background {
-            MacCalendarDayBackground(day: day,
-                fill: hoveredDay == day ? MacCalendarDayBackground.highlight(in: colorScheme)
-                    : (isCurrentMonth ? AppStyle.surface(colorScheme) : Color.secondary.opacity(0.045)),
-                identifier: "month-blank-\(day.rawValue)",
-                hover: { updateHover(for: day, inside: $0) }) {
+            MacCalendarDayBackground(day: day, fill: fill(day, currentMonth: isCurrentMonth, weekend: weekend),
+                                     identifier: "month-blank-\(day.rawValue)",
+                                     hover: { updateHover(for: day, inside: $0) }) {
                 selectedDay = day
                 create(day)
             }
         }
+        .disabled(!day.supportsCalendarGrid)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hoveredDay == day)
-        .overlay { Rectangle().stroke(Color.secondary.opacity(0.20), lineWidth: 0.5).allowsHitTesting(false) }
+        .overlay { Rectangle().stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5).allowsHitTesting(false) }
+    }
+
+    private func fill(_ day: Day, currentMonth: Bool, weekend: Bool) -> Color {
+        if dropDay == day { return AppStyle.accent.opacity(0.20) }
+        if hoveredDay == day { return MacCalendarDayBackground.highlight(in: colorScheme) }
+        if day == today { return AppStyle.accent.opacity(colorScheme == .dark ? 0.12 : 0.045) }
+        if !currentMonth { return Color.secondary.opacity(0.07) }
+        return weekend ? Color.secondary.opacity(0.035) : AppStyle.surface(colorScheme)
+    }
+
+    private func openDay(_ day: Day) {
+        selectedDay = day
+        inspectDay(day)
     }
 
     private func updateHover(for day: Day, inside: Bool) {
         if inside { hoveredDay = day }
         else if hoveredDay == day { hoveredDay = nil }
-    }
-
-    private func tasks(on day: Day) -> [TaskSnapshot] {
-        model.scheduled(on: day)
-    }
-
-    private func dayAccessibilityLabel(_ day: Day, isToday: Bool, isSelected: Bool) -> String {
-        var label = AppStyle.dayLabel(day)
-        if isToday { label += "，今天" }
-        if isSelected { label += "，已选中" }
-        return label
-    }
-
-    private func shiftMonth(_ offset: Int) {
-        if let day = Self.shiftedMonth(from: selectedDay, by: offset) { selectedDay = day }
-    }
-
-    static func shiftedMonth(from day: Day, by offset: Int) -> Day? {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        guard let date = calendar.date(byAdding: .month, value: offset,
-                                       to: monthContaining(day).date(in: .current)) else { return nil }
-        return monthContaining(Day(date: date, timeZone: .current))
-    }
-
-    private static func monthContaining(_ day: Day) -> Day {
-        try! Day(String(day.rawValue.prefix(7)) + "-01")
     }
 }

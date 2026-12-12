@@ -414,6 +414,17 @@ public struct MonthLayout: Sendable {
         timeZone: TimeZone,
         visibleLaneCount: Int = 3
     ) -> MonthLayout {
+        make(month: month, tasks: tasks, timeZone: timeZone, prioritizeUnfinished: false) { _ in visibleLaneCount }
+    }
+
+    /// Let a resizable calendar fit its lanes to the actual number of weeks in this month.
+    static func make<Item: ScheduledTask>(
+        month: Day,
+        tasks: [Item],
+        timeZone: TimeZone,
+        prioritizeUnfinished: Bool,
+        lanesForWeekCount: (Int) -> Int
+    ) -> MonthLayout {
         let firstOfMonth = Day.make(
             year: month.calendarComponents.year,
             month: month.calendarComponents.month,
@@ -435,9 +446,10 @@ public struct MonthLayout: Sendable {
         let visibleEndExclusive = lastOfMonth.adding(days: 7 - lastColumn)
         let dayCount = Day.distance(from: visibleStart, to: visibleEndExclusive) ?? 0
         let days = (0..<max(0, dayCount)).map { visibleStart.adding(days: $0) }
-        let normalizedVisibleLaneCount = max(0, visibleLaneCount)
+        let normalizedVisibleLaneCount = max(0, lanesForWeekCount(days.count / 7))
 
         var uniqueTaskIDs = Set<UUID>()
+        var completed = Set<UUID>()
         var items: [LayoutItem] = []
         for task in tasks {
             guard uniqueTaskIDs.insert(task.id).inserted,
@@ -448,6 +460,7 @@ public struct MonthLayout: Sendable {
                   spanLength > 0 else {
                 continue
             }
+            if prioritizeUnfinished && task.isCompleted { completed.insert(task.id) }
             items.append(LayoutItem(taskID: task.id, range: taskRange, spanLength: spanLength))
         }
 
@@ -476,6 +489,10 @@ public struct MonthLayout: Sendable {
                     spanLength: item.spanLength
                 )
             }.sorted { lhs, rhs in
+                if !completed.isEmpty {
+                    let leftDone = completed.contains(lhs.taskID)
+                    if leftDone != completed.contains(rhs.taskID) { return !leftDone }
+                }
                 if lhs.start != rhs.start { return lhs.start < rhs.start }
                 if lhs.spanLength != rhs.spanLength { return lhs.spanLength > rhs.spanLength }
                 return lhs.taskID.uuidString < rhs.taskID.uuidString

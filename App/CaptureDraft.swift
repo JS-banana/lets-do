@@ -16,7 +16,13 @@ final class CaptureDraft: ObservableObject {
             persist()
         }
     }
-    @Published private(set) var status = ""
+    @Published private(set) var errorMessage: String?
+    @Published private var defaultBookmark = false
+    @Published private var bookmarkChoice: Bool?
+    var bookmarked: Bool {
+        get { bookmarkChoice ?? defaultBookmark }
+        set { bookmarkChoice = newValue; persist() }
+    }
     @Published var mainWindowID: UUID?
     private(set) var id = UUID()
     private weak var store: TaskStore?
@@ -30,12 +36,13 @@ final class CaptureDraft: ObservableObject {
     private var applyingTitleDate = false
     /// The entry's own default plan, restored when the title no longer names a date.
     private var defaultSchedule: TaskSchedule = .none
-    private var pendingSchedule: TaskSchedule?
+    private var pendingEntry: (schedule: TaskSchedule, bookmarked: Bool)?
     var today: () -> Day = { Day(date: Date(), timeZone: .current) }
 
-    func begin(schedule: TaskSchedule = .none) {
-        guard store != nil else { pendingSchedule = schedule; return }
+    func begin(schedule: TaskSchedule = .none, bookmarked: Bool = false) {
+        guard store != nil else { pendingEntry = (schedule, bookmarked); return }
         defaultSchedule = schedule
+        if !content.hasText { defaultBookmark = bookmarked }
         if !content.hasText && !explicitDate {
             plan = ScheduleForm(schedule: schedule)
             explicitDate = false
@@ -77,7 +84,8 @@ final class CaptureDraft: ObservableObject {
             restoring = true
             mainWindowID = nil
             path = store.directory.path
-            content = TaskWriting(); plan = ScheduleForm(); id = UUID(); status = ""
+            content = TaskWriting(); plan = ScheduleForm(); id = UUID(); errorMessage = nil
+            defaultBookmark = false; bookmarkChoice = nil
             explicitDate = false; dateFromTitle = false; titleDateIgnored = false
             do {
                 for draft in try store.drafts().filter({ $0.kind == .capture }) {
@@ -87,16 +95,19 @@ final class CaptureDraft: ObservableObject {
                         id = draft.id
                         content = TaskWriting(title: draft.title, body: draft.body, formatting: draft.formatting)
                         plan = ScheduleForm(schedule: draft.captureSchedule ?? .none)
+                        bookmarkChoice = draft.captureBookmarked ?? false
                         explicitDate = draft.captureSchedule != nil
                         dateFromTitle = draft.captureScheduleFromTitle == true
-                        status = "已恢复上次的输入草稿"
                         break
                     }
                 }
-            } catch { status = "草稿恢复失败，原文件保留：\(error.localizedDescription)" }
+            } catch { errorMessage = "草稿恢复失败，原文件保留：\(error.localizedDescription)" }
             restoring = false
         }
-        if let schedule = pendingSchedule { pendingSchedule = nil; begin(schedule: schedule) }
+        if let entry = pendingEntry {
+            pendingEntry = nil
+            begin(schedule: entry.schedule, bookmarked: entry.bookmarked)
+        }
     }
 
     func detach() {
@@ -110,17 +121,17 @@ final class CaptureDraft: ObservableObject {
         if restoring || applyingTitleDate { return true }
         guard let store else { return !content.hasText }
         do {
-            if !content.hasText { try store.removeDraft(id: id); status = "" }
+            if !content.hasText { try store.removeDraft(id: id); errorMessage = nil }
             else {
                 try store.saveDraft(LocalDraft(formatVersion: 1, id: id, taskID: id, kind: .capture,
                     title: content.title, body: content.body, parentIDs: [], updatedAt: Date(),
                     captureSchedule: plan.schedule, formatting: content.formatting,
-                    captureScheduleFromTitle: dateFromTitle ? true : nil))
-                status = "草稿已保存在此设备"
+                    captureScheduleFromTitle: dateFromTitle ? true : nil, captureBookmarked: bookmarked ? true : nil))
+                errorMessage = nil
             }
             return true
         } catch {
-            status = "草稿未能保存：\(error.localizedDescription)"
+            errorMessage = "草稿未能保存：\(error.localizedDescription)"
             return false
         }
     }
@@ -129,12 +140,13 @@ final class CaptureDraft: ObservableObject {
         TaskWritingEditor.finishEditing()
         let savedID = id
         guard model.create(title: content.title, id: savedID, schedule: plan.schedule,
-                           body: content.body, formatting: content.formatting) else { return false }
-        var cleanupMessage = ""
+                           body: content.body, formatting: content.formatting, bookmarked: bookmarked) else { return false }
+        var cleanupMessage: String?
         do { try store?.removeDraft(id: savedID) }
         catch { cleanupMessage = "任务已保存；草稿清理失败，重启会按 UUID 核对。" }
         restoring = true
-        content = TaskWriting(); plan = ScheduleForm(); id = UUID(); status = cleanupMessage
+        content = TaskWriting(); plan = ScheduleForm(); id = UUID(); errorMessage = cleanupMessage
+        defaultBookmark = false; bookmarkChoice = nil
         explicitDate = false; dateFromTitle = false; titleDateIgnored = false
         restoring = false
         return true

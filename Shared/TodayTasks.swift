@@ -5,6 +5,17 @@ protocol ScheduledTask: Identifiable where ID == UUID {
     var isCompleted: Bool { get }
 }
 
+extension ScheduledTask {
+    static func scheduledOrder(_ first: Self, _ second: Self) -> Bool {
+        switch (first.schedule, second.schedule) {
+        case (.allDay, .timed): return true
+        case (.timed, .allDay): return false
+        case let (.timed(a, _, _), .timed(b, _, _)) where a != b: return a < b
+        default: return first.id.uuidString < second.id.uuidString
+        }
+    }
+}
+
 extension CalendarTask: ScheduledTask {}
 extension TaskSnapshot: ScheduledTask {}
 
@@ -39,16 +50,8 @@ struct TodayTasks<Item: ScheduledTask> {
             }
         }
 
-        func scheduledOrder(_ first: Item, _ second: Item) -> Bool {
-            switch (first.schedule, second.schedule) {
-            case (.allDay, .timed): return true
-            case (.timed, .allDay): return false
-            case let (.timed(a, _, _), .timed(b, _, _)) where a != b: return a < b
-            default: return first.id.uuidString < second.id.uuidString
-            }
-        }
-        self.scheduled = scheduled.sorted(by: scheduledOrder)
-        self.finishedToday = finished.sorted(by: scheduledOrder)
+        self.scheduled = scheduled.sorted(by: Item.scheduledOrder)
+        self.finishedToday = finished.sorted(by: Item.scheduledOrder)
         self.earlier = earlier.sorted { a, b in
             a.end == b.end ? a.item.id.uuidString < b.item.id.uuidString : a.end > b.end
         }.map(\.item)

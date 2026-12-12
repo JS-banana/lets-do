@@ -1,42 +1,66 @@
 import SwiftUI
 
+/// A drag can start on a calendar task or on an item alongside the calendar.
+@MainActor
+final class WeekTaskDrag: ObservableObject {
+    var layout = WeekBoardLayout()
+    @Published private(set) var taskID: UUID?
+    @Published private(set) var dropDay: Day?
+
+    func gesture(for id: UUID, selectedDay: Binding<Day>, model: AppModel) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .named("weekTaskBoard"))
+            .onChanged { value in
+                if self.taskID != id { self.taskID = id }
+                let target = self.layout.day(at: value.location, in: selectedDay.wrappedValue)
+                if self.dropDay != target { self.dropDay = target }
+            }
+            .onEnded { value in
+                self.reset()
+                guard let day = self.layout.day(at: value.location, in: selectedDay.wrappedValue),
+                      model.active.contains(where: { $0.id == id }) else { return }
+                selectedDay.wrappedValue = day
+                model.move(id: id, to: day)
+            }
+    }
+
+    func reset() {
+        taskID = nil
+        dropDay = nil
+    }
+}
+
 struct WeekView: View {
+    static let weekdayHeaderHeight: CGFloat = 68
     @ObservedObject var model: AppModel
+    @ObservedObject var drag: WeekTaskDrag
     @Binding var selectedDay: Day
     let create: (Day) -> Void
     let inspectDay: (Day) -> Void
+    let openTask: (UUID) -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.taskTypeface) private var typeface
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredDay: Day?
-    @State private var dropDay: Day?
-    @State private var draggingTaskID: UUID?
-    @State private var taskBoardViewportFrame: CGRect = .zero
-    @State private var taskBoardContentFrame: CGRect = .zero
 
     private var days: [Day] {
         (0..<7).compactMap { (selectedDay.weekStart ?? selectedDay).addingIfPossible(days: $0) }
     }
 
     var body: some View {
-        taskBoard
+        taskBoard.onDisappear { drag.reset() }
     }
 
     private var taskBoard: some View {
         let weekDays = days
         let today = Day(date: .now, timeZone: .current)
-        let spanning = model.active.filter {
-            guard let range = $0.schedule.dayRange(in: .current),
-                  let nextDay = range.lowerBound.addingIfPossible(days: 1) else { return false }
-            return nextDay < range.upperBound
-        }
-        let layout = MonthLayout.make(month: selectedDay, tasks: spanning.map {
-            CalendarTask(id: $0.id, title: $0.title, schedule: $0.schedule, isCompleted: $0.isCompleted)
-        }, timeZone: .current, visibleLaneCount: max(1, spanning.count))
-        let segments = layout.segments.filter { $0.weekStart == weekDays[0] }
+        let board = WeekBoardTasks(model.active, days: weekDays, timeZone: .current)
+        let layout = MonthLayout.make(month: selectedDay, tasks: Array(board.spanning.values),
+                                      timeZone: .current, prioritizeUnfinished: false) { _ in board.spanning.count }
+        let segments = layout.segments.filter { $0.weekStart == weekDays.first }
         let spanHeight = CGFloat((segments.map(\.lane).max() ?? -1) + 1) * 26
         return VStack(spacing: 0) {
             GeometryReader { geometry in
-                let column = max(108, geometry.size.width / 7)
+                let column = max(92, geometry.size.width / 7)
                 WorkspaceScrollView([.horizontal, .vertical]) {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
@@ -51,10 +75,11 @@ struct WeekView: View {
                                                 if day == today { Circle().fill(AppStyle.accent) }
                                                 else if day == selectedDay { Circle().stroke(AppStyle.accent.opacity(0.5), lineWidth: 1) }
                                             }
-                                    }.frame(width: column, height: 68)
+                                    }.frame(width: column, height: Self.weekdayHeaderHeight)
                                         .background(dayFill(day))
                                         .overlay(alignment: .trailing) { Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1) }
-                                }.buttonStyle(.plain).accessibilityLabel(AppStyle.dayLabel(day) + (day == today ? "，今天" : ""))
+                                }.buttonStyle(.plain).disabled(!day.supportsCalendarGrid)
+                                    .accessibilityLabel(AppStyle.dayLabel(day) + (day == today ? "，今天" : ""))
                                     .onHover { updateHover(for: day, inside: $0) }
                                     .accessibilityHint("查看当天任务")
                                     .accessibilityAddTraits(day == selectedDay ? .isSelected : [])
@@ -63,14 +88,14 @@ struct WeekView: View {
                         }
                         HStack(alignment: .top, spacing: 0) {
                             ForEach(weekDays) { day in
-                                let dayTasks = model.scheduled(on: day).filter { task in !spanning.contains(where: { $0.id == task.id }) }
+                                let dayTasks = board.tasks(on: day)
                                 VStack(alignment: .leading, spacing: 8) {
-                                    ForEach(dayTasks) { task in planningTask(task, weekDays: weekDays) }
+                                    ForEach(dayTasks) { task in planningTask(task, compact: column < 108) }
                                     Spacer(minLength: 24)
                                 }
-                                .padding(.horizontal, 7).padding(.top, spanHeight + 8)
+                                .padding(.horizontal, column < 108 ? 4 : 7).padding(.top, spanHeight + 8)
                                 .frame(width: column, alignment: .topLeading)
-                                .frame(minHeight: max(0, geometry.size.height - 68), alignment: .top)
+                                .frame(minHeight: max(0, geometry.size.height - Self.weekdayHeaderHeight), alignment: .top)
                             }
                         }
                         .background {
@@ -83,6 +108,7 @@ struct WeekView: View {
                                         selectedDay = day
                                         create(day)
                                     }.frame(width: column)
+                                        .disabled(!day.supportsCalendarGrid)
                                         .overlay(alignment: .trailing) {
                                             Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
                                                 .allowsHitTesting(false).accessibilityHidden(true)
@@ -93,13 +119,13 @@ struct WeekView: View {
                         .overlay(alignment: .topLeading) {
                             ZStack(alignment: .topLeading) {
                                 ForEach(segments) { segment in
-                                    if let task = spanning.first(where: { $0.id == segment.taskID }) {
-                                        Button { model.selection = task.id } label: {
+                                    if let task = board.spanning[segment.taskID] {
+                                        Button { openTask(task.id) } label: {
                                             HStack(spacing: 4) {
                                                 if segment.continuesBefore {
                                                     Image(systemName: "chevron.left").accessibilityHidden(true)
                                                 }
-                                                Text(task.title).lineLimit(1).strikethrough(task.isCompleted)
+                                                Text(task.title).font(typeface.title(size: 12)).lineLimit(1).strikethrough(task.isCompleted)
                                                 Spacer(minLength: 0)
                                                 if segment.continuesAfter {
                                                     Image(systemName: "chevron.right").accessibilityHidden(true)
@@ -111,8 +137,8 @@ struct WeekView: View {
                                         }.buttonStyle(.plain)
                                             .accessibilityLabel("\(task.title)，跨日任务")
                                             .accessibilityHint("打开任务详情")
-                                            .highPriorityGesture(taskDragGesture(for: task.id, weekDays: weekDays))
-                                            .opacity(draggingTaskID == task.id ? 0.5 : 1)
+                                            .highPriorityGesture(drag.gesture(for: task.id, selectedDay: $selectedDay, model: model))
+                                            .opacity(drag.taskID == task.id ? 0.5 : 1)
                                             .offset(x: column * CGFloat(segment.startColumn) + 3, y: CGFloat(segment.lane) * 26 + 2)
                                     }
                                 }
@@ -121,7 +147,7 @@ struct WeekView: View {
                     }
                     .frame(width: column * CGFloat(weekDays.count))
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("weekTaskBoard")) }) {
-                        taskBoardContentFrame = $0
+                        drag.layout.content = $0
                     }
                     .contentShape(Rectangle())
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hoveredDay)
@@ -130,29 +156,28 @@ struct WeekView: View {
                               let id = UUID(uuidString: value),
                               model.active.contains(where: { $0.id == id }) else { return false }
                         let location = CGPoint(
-                            x: taskBoardContentFrame.minX + point.x,
-                            y: taskBoardContentFrame.minY + point.y
+                            x: drag.layout.content.minX + point.x,
+                            y: drag.layout.content.minY + point.y
                         )
-                        guard let day = taskBoardDay(at: location, weekDays: weekDays) else { return false }
+                        guard let day = drag.layout.day(at: location, in: selectedDay) else { return false }
                         selectedDay = day
                         model.move(id: id, to: day)
                         return true
                     }
                 }
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("weekTaskBoard")) }) {
-                    taskBoardViewportFrame = $0
+                    drag.layout.viewport = $0
                 }
             }
             .background(AppStyle.surface(colorScheme))
             .overlay(alignment: .top) { Divider() }
         }
         .background(AppStyle.canvas(colorScheme))
-        .coordinateSpace(.named("weekTaskBoard"))
         .accessibilityIdentifier("weekPlanner")
     }
 
     private func dayFill(_ day: Day) -> Color {
-        if dropDay == day { return AppStyle.accent.opacity(colorScheme == .dark ? 0.26 : 0.16) }
+        if drag.dropDay == day { return AppStyle.accent.opacity(colorScheme == .dark ? 0.26 : 0.16) }
         if hoveredDay == day { return MacCalendarDayBackground.highlight(in: colorScheme) }
         return AppStyle.surface(colorScheme)
     }
@@ -167,67 +192,34 @@ struct WeekView: View {
         inspectDay(day)
     }
 
-    private func planningTask(_ task: TaskSnapshot, weekDays: [Day]) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            Button { model.toggleCompletion(task) } label: {
-                Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle").foregroundStyle(.secondary)
-            }.buttonStyle(.plain).accessibilityLabel(task.isCompleted ? "设为未完成：\(task.title)" : "完成：\(task.title)")
-            Button { model.selection = task.id } label: {
+    private func planningTask(_ task: TaskSnapshot, compact: Bool) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            TaskCompletionButton(task: task, compact: true) { model.toggleCompletion(task) }
+            Button { openTask(task.id) } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(task.title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(typeface.title(size: compact ? 12 : 13))
                         .lineLimit(3)
                         .layoutPriority(1)
                         .strikethrough(task.isCompleted)
-                    if let body = task.currentNote?.body,
+                        .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                    if !compact, let body = task.currentNote?.body,
                        !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(body.replacingOccurrences(of: "\n", with: " "))
-                            .font(.caption)
+                            .font(typeface.note(size: 11, fallback: .caption))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .highPriorityGesture(taskDragGesture(for: task.id, weekDays: weekDays))
+                .help(task.title)
+                .highPriorityGesture(drag.gesture(for: task.id, selectedDay: $selectedDay, model: model))
         }
-        .padding(9)
+        .padding(compact ? 4 : 7)
         .background(task.isCompleted ? Color.secondary.opacity(0.07) : AppStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
-        .onTapGesture { model.selection = task.id }
-        .opacity(draggingTaskID == task.id ? 0.5 : 1)
+        .opacity(drag.taskID == task.id ? 0.5 : 1)
         .accessibilityIdentifier("plan-task-\(task.id)")
-    }
-
-    private func taskDragGesture(for taskID: UUID, weekDays: [Day]) -> some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .named("weekTaskBoard"))
-            .onChanged { value in
-                draggingTaskID = taskID
-                dropDay = taskBoardDay(at: value.location, weekDays: weekDays)
-            }
-            .onEnded { value in
-                defer {
-                    draggingTaskID = nil
-                    dropDay = nil
-                }
-                guard let day = taskBoardDay(at: value.location, weekDays: weekDays),
-                      model.active.contains(where: { $0.id == taskID }) else { return }
-                selectedDay = day
-                model.move(id: taskID, to: day)
-            }
-    }
-
-    private func taskBoardDay(at location: CGPoint, weekDays: [Day]) -> Day? {
-        guard !weekDays.isEmpty,
-              taskBoardViewportFrame.width > 0,
-              taskBoardViewportFrame.height > 0,
-              taskBoardContentFrame.width > 0,
-              taskBoardContentFrame.height > 0,
-              taskBoardViewportFrame.contains(location),
-              taskBoardContentFrame.contains(location) else { return nil }
-        let columnWidth = taskBoardContentFrame.width / CGFloat(weekDays.count)
-        guard columnWidth > 0 else { return nil }
-        let index = Int((location.x - taskBoardContentFrame.minX) / columnWidth)
-        guard weekDays.indices.contains(index) else { return nil }
-        return weekDays[index]
     }
 }

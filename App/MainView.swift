@@ -4,22 +4,27 @@ struct MainView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var captureSession: CaptureDraft
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.taskTypeface) private var typeface
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var quickEntryFocused: Bool
+    @State private var choosingEntryDate = false
     @FocusState private var macSearchFocused: Bool
     @State private var macSearchExpanded = false
     @State private var mainWindowID = UUID()
+    @State private var detailDismissal = InspectorDismissal.Handle()
     @State private var search = ""
     @State private var earlierExpanded = true
-    @State private var destination = Destination.today
-    @State private var section = Workspace.week
+    @State private var finishing: [UUID: UUID] = [:]
+    @State private var destination = TaskDestination.today
+    @State private var todoFilter = TodoFilter.all
+    @State private var section = Workspace.month
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var showingReminderImport = false
     @State private var calendarDrawer: CalendarDrawer?
+    @StateObject private var weekDrag = WeekTaskDrag()
     @State private var calendarDay = Day(date: Date(), timeZone: .current)
-    @State private var showingInfo = false
 
     init(model: AppModel) {
         self.model = model
@@ -33,79 +38,86 @@ struct MainView: View {
     private var hasCaptureDraft: Bool { captureSession.content.hasText }
     private var captureInThisWindow: Bool { captureSession.mainWindowID == mainWindowID }
 
-    private enum Destination: String, CaseIterable {
-        case today = "今天", calendar = "日历", todo = "待办", completed = "已完成", trash = "回收站"
-
-        var symbol: String {
-            switch self {
-            case .today: "sun.max"
-            case .calendar: "calendar"
-            case .todo: "list.bullet"
-            case .completed: "checkmark.circle"
-            case .trash: "trash"
-            }
-        }
-
-        var acceptsNewTasks: Bool { self == .today || self == .calendar || self == .todo }
-    }
-
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var destinationSelection: Binding<Destination> {
-        Binding(get: { destination }, set: { navigate($0) })
+    private var showingBookmarks: Bool { destination == .todo && todoFilter == .bookmarked }
+
+    private var todoFilterSelection: Binding<TodoFilter> {
+        Binding(get: { todoFilter }, set: { next in
+            guard next != todoFilter, selectTask(nil),
+                  !captureInThisWindow || closeCaptureDrawer() else { return }
+            todoFilter = next
+            captureSession.begin(bookmarked: next == .bookmarked)
+        })
     }
 
-    private func navigate(_ next: Destination) {
+    private var destinationSelection: Binding<TaskDestination> {
+        Binding(get: { destination }, set: { next in
+            if next == .calendar && destination != .calendar {
+                calendarDay = Day(date: .now, timeZone: .current)
+                section = .month
+            }
+            navigate(next)
+        })
+    }
+
+    /// Keyboard shortcuts and accessibility actions can switch tasks without an outside click.
+    @discardableResult
+    private func selectTask(_ id: UUID?) -> Bool {
+        if model.selection == id { return true }
+        guard model.selection == nil || detailDismissal.closeIfNeeded() else { return false }
+        model.selection = id
+        return true
+    }
+
+    @discardableResult
+    private func navigate(_ next: TaskDestination) -> Bool {
+        guard selectTask(nil) else { return false }
         TaskWritingEditor.finishEditing()
         captureSession.mainWindowID = nil
         calendarDrawer = nil
         macSearchExpanded = false
         macSearchFocused = false
-        model.selection = nil
         search = ""
+        finishing.removeAll()
         destination = next
+        todoFilter = .all
         captureSession.begin(schedule: contextCaptureSchedule)
+        return true
     }
 
-    private func collection(in page: Destination, matching query: String) -> [TaskSnapshot] {
+    private func collection(in page: TaskDestination, matching query: String) -> [TaskSnapshot] {
+        if page == .todo && (query.isEmpty || todoFilter == .bookmarked) {
+            return todoFilter.tasks(in: model.tasks, matching: query, including: query.isEmpty ? Set(finishing.keys) : [])
+        }
         if !query.isEmpty {
             let searchable = page == .trash ? model.tasks.filter { $0.deletedAt != nil } : model.active
             return searchable.filter { $0.title.localizedStandardContains(query) }
         }
         switch page {
-        case .todo:
-            return model.active.filter { !$0.isCompleted }
         case .completed:
             return model.active.filter(\.isCompleted)
                 .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
         case .trash:
             return model.tasks.filter { $0.deletedAt != nil }
-        case .today, .calendar:
-            return []
+        case .today: return model.active
+        case .calendar, .todo: return []
         }
     }
 
-    private func collectionEmptyTitle(in page: Destination, matching query: String) -> String {
+    private func collectionEmptyTitle(in page: TaskDestination, matching query: String) -> String {
         if !query.isEmpty { return "没有找到匹配任务" }
         switch page {
         case .completed: return "还没有已完成任务"
         case .trash: return "回收站是空的"
+        case .todo where showingBookmarks: return "暂无备选任务"
         default: return "没有待办任务"
         }
     }
 
     private var searchPrompt: String {
-        destination == .trash ? "搜索回收站" : "搜索任务标题"
-    }
-
-    private func rowScheduleLabel(for task: TaskSnapshot) -> String {
-        task.schedule == .none ? "未安排" : AppStyle.scheduleLabel(task.schedule)
-    }
-
-    private func showsCollectionSchedule(for task: TaskSnapshot) -> Bool {
-        // The grouped to-do list names unscheduled tasks in its section header.
-        if destination == .todo && query.isEmpty { return task.schedule != .none }
-        return task.schedule != .none && (destination != .today || !query.isEmpty)
+        if showingBookmarks { return "搜索备选的标题和正文" }
+        return destination == .trash ? "搜索回收站" : "搜索任务标题"
     }
 
     var body: some View {
@@ -118,11 +130,10 @@ struct MainView: View {
         .tint(AppStyle.accentText(colorScheme))
         .environment(\.locale, Locale(identifier: "zh_CN"))
         .background(AppStyle.canvas(colorScheme))
-        .sheet(isPresented: $showingInfo) {
-            SettingsView(model: model, close: { showingInfo = false })
-        }
         .onChange(of: model.storePath) { _, _ in
+            todoFilter = .all
             search = ""
+            finishing.removeAll()
             showingReminderImport = false
         }
         .onChange(of: calendarDay) { _, _ in
@@ -146,19 +157,37 @@ struct MainView: View {
         destination == .calendar && query.isEmpty && model.loaded ? calendarDrawer : nil
     }
 
+    private var planningFromWeekList: Bool {
+        if case .week = visibleCalendarDrawer { return true }
+        return false
+    }
+
     private var macWorkspace: some View {
         let newTaskAction: (() -> Void)? = model.loaded ? { beginContextCapture() } : nil
         return GeometryReader { geometry in
             NavigationSplitView(columnVisibility: $columns) {
-                macSidebar
-                    .navigationSplitViewColumnWidth(min: 180, ideal: 208, max: 240)
+                TaskSidebar(destination: destinationSelection, reminders: model.reminders)
+                    .navigationSplitViewColumnWidth(min: 180, ideal: 216, max: 240)
             } detail: {
-                macContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .trailing) {
-                        macDrawer(width: min(342, max(280, geometry.size.width * 0.40)))
+                GeometryReader { detail in
+                    let editing = captureInThisWindow || model.selected != nil
+                    let width = editing ? min(480, max(344, detail.size.width * 0.42)) :
+                        (planningFromWeekList ? 300 : 340)
+                    let split = drawerIsOpen && (planningFromWeekList ||
+                        detail.size.width - width >= (destination == .calendar ? 540 : 364))
+                    VStack(spacing: 0) {
+                        if model.loaded && destination == .calendar && query.isEmpty { macCalendarDateControls }
+                        macContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.trailing, split ? width : 0)
+                            .overlay(alignment: .trailing) {
+                                macDrawer(width: min(width, detail.size.width), split: split)
+                            }
+                            .coordinateSpace(.named("weekTaskBoard"))
                     }
-                    .toolbar { macToolbar(windowWidth: geometry.size.width) }
+                }
+                .background(AppStyle.canvas(colorScheme))
+                .toolbar { macToolbar }
             }
             .navigationSplitViewStyle(.balanced)
             .onChange(of: geometry.size.width, initial: true) { previous, width in
@@ -171,16 +200,15 @@ struct MainView: View {
             }
             .onChange(of: model.loaded) { _, loaded in
                 if loaded {
-                    captureSession.begin(schedule: contextCaptureSchedule)
+                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
                 }
             }
             .onChange(of: search) { _, value in
                 if !value.isEmpty {
+                    guard selectTask(nil) else { search = ""; return }
                     if captureInThisWindow { captureSession.mainWindowID = nil }
-                    model.selection = nil
                 }
             }
-            .overlay(alignment: .bottom) { completionNotice.padding(16) }
         }
         .focusedSceneValue(\.newTask, newTaskAction)
         .task {
@@ -198,21 +226,27 @@ struct MainView: View {
         let monday = calendarDay.weekStart ?? calendarDay
         let sunday = monday.addingIfPossible(days: 6) ?? monday
         let title = isWeek ? weekToolbarTitle(from: monday, through: sunday) : AppStyle.monthLabel(calendarDay)
-        return HStack(spacing: 10) {
-            Picker("日历视图", selection: Binding(get: { section }, set: { calendarDrawer = nil; section = $0 })) {
-                ForEach([Workspace.week, .month], id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).fixedSize().accessibilityIdentifier("calendarViews")
-            CalendarDateButton(day: $calendarDay, title: title, minimumHeight: 30)
+        return HStack(spacing: 12) {
+            CalendarDateButton(day: $calendarDay, title: title)
                 .accessibilityIdentifier(isWeek ? "calendarWeek" : "calendarMonth")
             MacCalendarNavigation(selectedDay: $calendarDay, isWeek: isWeek) { delta in
                 if isWeek {
-                    if let day = calendarDay.addingIfPossible(days: delta * 7) { calendarDay = day }
+                    if let day = calendarDay.addingIfPossible(days: delta * 7), day.supportsCalendarGrid { calendarDay = day }
                 } else if let day = MonthView.shiftedMonth(from: calendarDay, by: delta) {
                     calendarDay = day
                 }
             }
+            Spacer(minLength: 0)
+            if isWeek { macWeekPendingButton }
+            else { monthPendingMenu }
+            Picker("日历视图", selection: Binding(get: { section }, set: { calendarDrawer = nil; section = $0 })) {
+                ForEach(Workspace.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent).frame(width: 94)
+            .accessibilityIdentifier("calendarViews")
         }
-        .fixedSize()
+        .frame(minHeight: 40)
+        .padding(.horizontal, 20)
     }
 
     private func weekToolbarTitle(from firstDay: Day, through lastDay: Day) -> String {
@@ -220,6 +254,30 @@ struct MainView: View {
             return "\(AppStyle.dayLabel(firstDay).dropLast())–\(date)日"
         }
         return "\(AppStyle.dayLabel(firstDay)) – \(AppStyle.dayLabel(lastDay))"
+    }
+
+    @ViewBuilder
+    private var monthPendingMenu: some View {
+        let pending = MonthPendingWeeks(month: calendarDay, tasks: model.active)
+        if !pending.counts.isEmpty {
+            Menu {
+                ForEach(pending.counts.keys.sorted()) { monday in
+                    let range = weekToolbarTitle(from: monday, through: monday.adding(days: 6))
+                    Button("\(range) · \(pending.counts[monday, default: 0]) 项") {
+                        openCalendar(day: MonthPendingWeeks.focusDay(for: monday, selectedDay: calendarDay), view: .week)
+                        calendarDrawer = .week(.pending)
+                    }
+                }
+            } label: {
+                Label("待安排 \(pending.total)", systemImage: "list.bullet")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("查看这个月各周还未定到某天的任务")
+            .accessibilityLabel("按周查看待安排任务")
+            .accessibilityValue("\(pending.total) 项")
+            .accessibilityIdentifier("monthPendingWeeks")
+        }
     }
 
     private var macWeekPendingButton: some View {
@@ -230,6 +288,7 @@ struct MainView: View {
             Label(count == 0 ? "待安排" : "待安排 \(count)", systemImage: "list.bullet")
                 .foregroundStyle(isOpen ? AppStyle.accentText(colorScheme) : .primary)
         }
+        .buttonStyle(.borderless)
         .help("查看本周待安排")
         .accessibilityLabel("本周待安排")
         .accessibilityValue("\(count) 项")
@@ -237,20 +296,17 @@ struct MainView: View {
         .accessibilityIdentifier("showWeekPending")
     }
 
-    private func macDrawer(width: CGFloat) -> some View {
+    private func macDrawer(width: CGFloat, split: Bool) -> some View {
         ZStack(alignment: .trailing) {
             if drawerIsOpen {
                 Group {
                     if captureInThisWindow {
-                        CaptureSheet(content: $captureSession.content, plan: $captureSession.plan,
-                                     draftStatus: captureSession.status, loaded: model.loaded,
-                                     cancel: { _ = closeCaptureDrawer() }, save: {
-                            if captureSession.save(using: model) { captureSession.mainWindowID = nil }
-                        }, embedded: true, outsideDismiss: closeCaptureDrawer)
-                    } else if let task = model.selected {
-                        TaskDetail(model: model, task: task, inDrawer: true)
-                            .id(task.id)
-                            .id(model.store.map(ObjectIdentifier.init))
+                        CaptureSheet(draft: captureSession, loaded: model.loaded, close: closeCaptureDrawer, save: {
+                            if saveCapture() { captureSession.mainWindowID = nil }
+                        }, embedded: true)
+                    } else if let task = model.selected, let session = model.editSession {
+                        TaskDetail(model: model, task: task, session: session, dismissal: detailDismissal)
+                            .id(ObjectIdentifier(session))
                     } else if let drawer = visibleCalendarDrawer {
                         macCalendarAgenda(drawer)
                     }
@@ -258,20 +314,21 @@ struct MainView: View {
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
                 .background {
-                    Rectangle()
-                        .fill(.thickMaterial)
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.16),
-                                radius: 12, x: -5, y: 0)
-                        .accessibilityHidden(true)
+                    AppStyle.surface(colorScheme)
+                        .shadow(color: .black.opacity(split ? 0 : 0.13), radius: 12, x: -4, y: 0)
                 }
+                .overlay(alignment: .leading) {
+                    Color(nsColor: .separatorColor).frame(width: 0.5).allowsHitTesting(false)
+                }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("workspaceDrawer")
-                .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                .transition(reduceMotion || split ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 .zIndex(1)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .clipped()
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.24), value: drawerIsOpen)
+        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.18), value: drawerIsOpen)
     }
 
     private func closeCaptureDrawer() -> Bool {
@@ -325,7 +382,7 @@ struct MainView: View {
                     }
                     ForEach(tasks) { task in
                         if drawer == .day {
-                            TaskAgendaRow(task: task, complete: { model.toggleCompletion(task) }) { model.selection = task.id }
+                            TaskAgendaRow(task: task, complete: { model.toggleCompletion(task) }) { selectTask(task.id) }
                         } else {
                             macTaskRow(task, today: Day(date: Date(), timeZone: .current), showSchedule: drawer == .week(.previousWeeks))
                         }
@@ -351,75 +408,23 @@ struct MainView: View {
         }
     }
 
-    private var macSidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            List(selection: destinationSelection) {
-                ForEach([Destination.today, .calendar, .todo], id: \.self) { item in
-                    macSidebarRow(item)
-                }
-                Section {
-                    ForEach([Destination.completed, .trash], id: \.self) { item in
-                        macSidebarRow(item)
-                    }
-                } header: {
-                    Rectangle()
-                        .fill(Color(nsColor: .separatorColor))
-                        .frame(height: 1)
-                        .selectionDisabled()
-                        .accessibilityHidden(true)
-                }
-            }
-            .listStyle(.sidebar)
-            .environment(\.defaultMinListHeaderHeight, 12)
-            .padding(.vertical, 6)
-            Divider().padding(.horizontal, 14)
-            Button { showingInfo = true } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 24)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("设置").foregroundStyle(.primary)
-                        MacReminderSettingsHint(reminders: model.reminders)
-                    }
-                    Spacer()
-                }.padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("openSettings")
-        }
-    }
-
-    private func macSidebarRow(_ item: Destination) -> some View {
-        Label {
-            Text(item.rawValue)
-                .font(.system(size: 15))
-                .fontWeight(.regular)
-        } icon: {
-            let icon = Image(systemName: item.symbol)
-                .font(.system(size: 17))
-                .imageScale(.medium)
-                .frame(width: 24)
-            if item.acceptsNewTasks || destination == item {
-                icon
-            } else {
-                icon.foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-        .tag(item)
-        .accessibilityIdentifier("nav-\(item)")
-    }
-
     @ToolbarContentBuilder
-    private func macToolbar(windowWidth: CGFloat) -> some ToolbarContent {
-        let showCalendar = model.loaded && destination == .calendar && query.isEmpty
-        ToolbarItem(placement: .navigation) {
-            if showCalendar && (!macSearchExpanded || windowWidth >= 840) {
-                macCalendarDateControls
-            }
-        }
+    private var macToolbar: some ToolbarContent {
         if #available(macOS 26.0, *) {
             ToolbarSpacer(.flexible, placement: .primaryAction)
         }
         ToolbarItem(placement: .primaryAction) {
-            if showCalendar && section == .week && !macSearchExpanded { macWeekPendingButton }
+            if let feedback = model.completionFeedback {
+                let description = (feedback.previousValue ? "撤销设为未完成：" : "撤销完成：") + feedback.title
+                Button("撤销", systemImage: "arrow.uturn.backward") {
+                    finishing[feedback.taskID] = nil
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { model.undoCompletion() }
+                }
+                .labelStyle(.titleAndIcon)
+                .help(description)
+                .accessibilityLabel(description)
+                .accessibilityIdentifier("undoCompletion")
+            }
         }
         ToolbarItem(placement: .primaryAction) { macSearchControl }
     }
@@ -482,7 +487,12 @@ struct MainView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { unreadableNotice }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if model.loaded && query.isEmpty && (destination == .today || destination == .todo) { quickEntry }
+            if model.loaded && query.isEmpty && destination.hasQuickEntry {
+                quickEntry
+                    .opacity(captureInThisWindow ? 0 : 1)
+                    .allowsHitTesting(!captureInThisWindow)
+                    .accessibilityHidden(captureInThisWindow)
+            }
         }
     }
 
@@ -503,24 +513,71 @@ struct MainView: View {
     }
 
     private var quickEntry: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
+        let accent = AppStyle.accentText(colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 12)
+        let hasTitle = captureSession.content.hasTitle
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
                 Button {
-                    quickEntryFocused = true
-                } label: { Image(systemName: "plus").font(.system(size: 20, weight: .regular)) }
-                    .buttonStyle(.plain).accessibilityLabel("添加任务")
-                TextField("添加任务", text: Binding(get: { captureSession.content.title }, set: { title in
+                    if hasTitle { saveQuickEntry() } else { quickEntryFocused = true }
+                } label: {
+                    Image(systemName: hasTitle ? "plus.circle.fill" : "plus")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(accent)
+                        .frame(width: 28, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("添加任务").help(hasTitle ? "添加任务 (↩)" : "输入任务标题")
+                TextField(showingBookmarks ? "添加备选任务" : "添加任务", text: Binding(get: { captureSession.content.title }, set: { title in
                     // Refresh an empty draft's implicit date before its first character,
                     // including when the field has kept focus across midnight.
-                    captureSession.begin(schedule: contextCaptureSchedule)
-                    captureSession.content.title = title
+                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
+                    let paste = TaskWritingText.titlePaste(title)
+                    if let notes = paste.notes {
+                        var content = captureSession.content
+                        _ = content.applyTitlePaste(title: paste.title, notes: notes)
+                        captureSession.content = content
+                    } else {
+                        captureSession.content.title = title
+                    }
                 }))
-                    .textFieldStyle(.plain).font(.body).focused($quickEntryFocused)
+                    .textFieldStyle(.plain).font(typeface.title()).focused($quickEntryFocused)
                     .accessibilityIdentifier("quickTaskTitle").onSubmit(saveQuickEntry)
+                if hasCaptureDraft {
+                    TaskBookmarkButton(bookmarked: $captureSession.bookmarked)
+                    Button("调整日期", systemImage: "calendar") { choosingEntryDate = true }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                        .foregroundStyle(captureSession.plan.schedule == .none ? Color.secondary : accent)
+                        .help(AppStyle.scheduleLabel(captureSession.plan.schedule))
+                        .accessibilityValue(AppStyle.scheduleLabel(captureSession.plan.schedule))
+                        .accessibilityIdentifier("quickEntryDate")
+                        .popover(isPresented: $choosingEntryDate) {
+                            TaskDatePopover(schedule: captureSession.plan.schedule, apply: { schedule in
+                                captureSession.plan = ScheduleForm(schedule: schedule)
+                                return true
+                            }, close: { choosingEntryDate = false })
+                        }
+                }
+                Button(action: beginContextCapture) {
+                    HStack(spacing: 6) {
+                        if !captureSession.content.body.isEmpty {
+                            Label("有备注", systemImage: "note.text").font(.callout)
+                                .foregroundStyle(accent)
+                        }
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    }
+                    .frame(minWidth: 28, minHeight: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("展开编辑 (⌘N)")
+                .accessibilityLabel(captureSession.content.body.isEmpty ? "展开编辑任务和备注" : "草稿有备注，展开编辑")
             }
-            .padding(.horizontal, 16).frame(minHeight: 52)
-            .background(AppStyle.accent.opacity(colorScheme == .dark ? 0.14 : 0.06), in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).stroke(quickEntryFocused ? AppStyle.accentText(colorScheme).opacity(0.55) : Color.clear, lineWidth: 1) }
+            .padding(.horizontal, 10).frame(minHeight: 48)
+            .background(AppStyle.surface(colorScheme), in: shape)
+            .overlay {
+                shape.strokeBorder(quickEntryFocused ? accent.opacity(0.7) : Color(nsColor: .separatorColor),
+                                   lineWidth: quickEntryFocused ? 1.5 : 0.75)
+                    .allowsHitTesting(false)
+            }
             if hasCaptureDraft && captureSession.plan.schedule != contextCaptureSchedule {
                 HStack(spacing: 8) {
                     Text(captureSession.plan.schedule == .none ? "添加为未安排" : "添加到" + AppStyle.scheduleLabel(captureSession.plan.schedule))
@@ -532,23 +589,22 @@ struct MainView: View {
                             .accessibilityIdentifier("ignoreTitleDate")
                     }
                 }
-                .font(.caption).padding(.leading, 16)
+                .font(.callout).padding(.leading, 10)
                 .accessibilityIdentifier("quickEntryPlan")
             }
-            if let error = captureSession.plan.error {
+            if let error = captureSession.plan.error ?? captureSession.errorMessage {
                 Text(error).font(.caption).foregroundStyle(.red).padding(.leading, 16)
-            } else if captureSession.status.contains("失败") || captureSession.status.contains("未能") {
-                Text(captureSession.status).font(.caption).foregroundStyle(.red).padding(.leading, 16)
             }
         }
-        .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 16)
+        .frame(maxWidth: 880)
+        .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 20)
         .frame(maxWidth: .infinity)
         .background(AppStyle.canvas(colorScheme))
         .onChange(of: quickEntryFocused) { _, focused in
             if focused {
                 dismissWindow(id: "capture")
                 captureSession.mainWindowID = nil
-                captureSession.begin(schedule: contextCaptureSchedule)
+                captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
             }
         }
     }
@@ -559,153 +615,216 @@ struct MainView: View {
         captureSession.mainWindowID = nil
     }
 
+    private func saveCapture() -> Bool {
+        // A draft brought in from elsewhere may deliberately have no bookmark.
+        let bookmarked = captureSession.bookmarked
+        guard captureSession.save(using: model) else { return false }
+        if showingBookmarks && !bookmarked { todoFilter = .all }
+        return true
+    }
+
     private func saveQuickEntry() {
         activateInlineCapture()
-        guard !captureSession.content.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard captureSession.content.hasTitle else { return }
         guard captureSession.plan.error == nil else { return }
-        if captureSession.save(using: model) {
-            model.selection = nil
-            captureSession.begin(schedule: contextCaptureSchedule)
+        guard selectTask(nil) else { return }
+        if saveCapture() {
+            captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
             quickEntryFocused = true
+        }
+    }
+
+    // Keep a just-committed row in its group while the check mark appears. The task itself
+    // already has its stored value, including in the calendar, search and other windows.
+    private struct ListItem: ScheduledTask {
+        let task: TaskSnapshot
+        let finishing: Bool
+        var id: UUID { task.id }
+        var schedule: TaskSchedule { task.schedule }
+        var isCompleted: Bool { task.isCompleted && !finishing }
+    }
+
+    private func collectionHeader(today: Day, tasks: [TaskSnapshot]) -> some View {
+        HStack(alignment: destination == .todo ? .center : .firstTextBaseline, spacing: 12) {
+            Text(query.isEmpty ? destination.rawValue : (showingBookmarks ? "备选搜索结果" : "搜索结果"))
+                .font(typeface.navigation(size: 24, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            if destination == .today && query.isEmpty {
+                Text(AppStyle.dayLabel(today) + " · " + AppStyle.weekdayLabel(today))
+                    .foregroundStyle(.secondary)
+            } else if !query.isEmpty {
+                Text("“\(query)” · \(tasks.count) 项").foregroundStyle(.secondary).lineLimit(1)
+            } else if destination == .todo && (showingBookmarks || TodoFilter.hasBookmarks(in: tasks)) {
+                // Keep an exit visible when the final bookmark disappears during review.
+                Picker("待办筛选", selection: todoFilterSelection) {
+                    ForEach(TodoFilter.allCases, id: \.self) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }
+                .labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent)
+                .frame(width: 116).accessibilityIdentifier("todoFilter")
+            }
+            Spacer(minLength: 0)
+            if query.isEmpty && destination == .todo && !showingBookmarks {
+                MacReminderImportEntry(reminders: model.reminders) { showingReminderImport = true }
+            }
         }
     }
 
     private func macTaskCollection(today: Day) -> some View {
         let tasks = collection(in: destination, matching: query)
         return WorkspaceScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(query.isEmpty ? destination.rawValue : "搜索结果").font(.system(size: 26, weight: .semibold))
-                        Spacer()
-                        if query.isEmpty && destination == .todo {
-                            MacReminderImportEntry(reminders: model.reminders) { showingReminderImport = true }
-                        }
-                    }
-                    if destination == .today && query.isEmpty {
-                        Text(AppStyle.dayLabel(today) + " · " + AppStyle.weekdayLabel(today))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    } else if !query.isEmpty {
-                        Text("“\(query)” · \(tasks.count) 项").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                if destination == .today && query.isEmpty {
-                    todaySections(on: today)
-                } else if destination == .todo && query.isEmpty && !tasks.isEmpty {
-                    ForEach(TodoSections(tasks, on: today, timeZone: .current).groups) { section in
-                        VStack(alignment: .leading, spacing: 2) {
-                            todoSectionHeader(section.group, count: section.items.count)
-                            LazyVStack(spacing: 0) {
-                                ForEach(section.items) { task in macTaskRow(task, today: today) }
+            VStack(alignment: .leading, spacing: 20) {
+                if query.isEmpty && destination.hasQuickEntry {
+                    let items = tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) }
+                    if destination == .today {
+                        todaySections(items, on: today)
+                    } else {
+                        let groups = TodoSections(items, on: today, timeZone: .current).groups
+                        if groups.isEmpty { macCollectionEmpty }
+                        ForEach(groups) { section in
+                            VStack(alignment: .leading, spacing: 3) {
+                                sectionHeader(section.group.title, count: section.items.count)
+                                    .padding(.leading, 6)
+                                taskRows(section.items, on: today, showSchedule: section.group != .unscheduled)
                             }
-                        }.accessibilityIdentifier("todoSection-\(section.group)")
+                            .transition(.opacity)
+                            .accessibilityIdentifier("todoSection-\(section.group)")
+                        }
                     }
                 } else if tasks.isEmpty {
                     macCollectionEmpty
                 } else {
                     LazyVStack(spacing: 0) {
-                        ForEach(tasks) { task in macTaskRow(task, today: today) }
+                        ForEach(tasks) { task in
+                            macTaskRow(task, today: today, showSchedule: task.schedule != .none)
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }.background(AppStyle.canvas(colorScheme))
-            .accessibilityIdentifier(query.isEmpty ? "collection-\(destination)" : "searchResults")
+            .frame(maxWidth: 880, alignment: .leading)
+            .padding(.horizontal, 24).padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .id(todoFilter)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            collectionHeader(today: today, tasks: tasks)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: 880)
+                .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 20)
+                .frame(maxWidth: .infinity)
+                .background(AppStyle.canvas(colorScheme))
+        }
+        .background(AppStyle.canvas(colorScheme))
+        .accessibilityIdentifier(query.isEmpty ? "collection-\(destination)" : "searchResults")
     }
 
     private var macCollectionEmpty: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(collectionEmptyTitle(in: destination, matching: query)).font(.title3.weight(.medium))
+        VStack(spacing: 8) {
+            Image(systemName: query.isEmpty ? (showingBookmarks ? "bookmark" : destination.symbol) : "magnifyingglass")
+                .font(.system(size: 26, weight: .light)).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(collectionEmptyTitle(in: destination, matching: query)).font(typeface.navigation(size: 13, weight: .semibold))
             if !query.isEmpty {
-                Text("试试更短的标题关键词。").foregroundStyle(.secondary)
+                Text(showingBookmarks ? "试试正文里提到的关键词。" : "试试更短的标题关键词。").foregroundStyle(.secondary)
+            } else if showingBookmarks {
+                Text("在下方添加，或切回「全部」给任务加书签。")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
             } else if destination == .todo {
-                Text("在下方记下一件事，回车即可添加。").font(.callout).foregroundStyle(.secondary)
+                Text("在下方记下一件事，按回车添加。").foregroundStyle(.secondary)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 36)
+        }.frame(maxWidth: .infinity).padding(.vertical, 64)
     }
 
-    private func macTaskRow(_ task: TaskSnapshot, today: Day, showSchedule: Bool = false) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Button { model.toggleCompletion(task) } label: {
-                Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 21, weight: .light))
-                    .foregroundStyle(task.isCompleted ? AppStyle.accentText(colorScheme) : Color.secondary.opacity(0.7))
-                    .frame(width: 30, height: 38)
-            }.buttonStyle(.plain).disabled(task.deletedAt != nil)
-                .accessibilityLabel(task.isCompleted ? "设为未完成：\(task.title)" : "完成：\(task.title)")
-            Button { model.selection = task.id } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(task.title).font(.body.weight(.medium)).foregroundStyle(task.isCompleted ? .secondary : .primary)
-                        .strikethrough(task.isCompleted).fixedSize(horizontal: false, vertical: true)
-                    if showSchedule || showsCollectionSchedule(for: task) {
-                        Text(rowScheduleLabel(for: task)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let note = task.currentNote?.body, !note.isEmpty {
-                        Text(note.replacingOccurrences(of: "\n", with: " ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    if task.heads.count > 1 {
-                        Label("\(task.heads.count) 个正文分支", systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(.orange)
-                    }
-                }.frame(maxWidth: .infinity, minHeight: 38, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("打开任务：\(task.title)").accessibilityValue(rowScheduleLabel(for: task))
+    private func taskRows(_ items: [ListItem], on day: Day, showSchedule: Bool) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(items) { item in
+                macTaskRow(item.task, today: day, showSchedule: showSchedule)
+                    .disabled(item.finishing)
+                    .allowsHitTesting(!item.finishing)
+            }
         }
-        .padding(.vertical, 6).padding(.horizontal, 6)
-        .background(model.selection == task.id ? AppStyle.accent.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(alignment: .bottom) { Divider().padding(.leading, 46) }
-        .draggable(task.id.uuidString)
+    }
+
+    @ViewBuilder
+    private func macTaskRow(_ task: TaskSnapshot, today: Day, showSchedule: Bool) -> some View {
+        let canPlan = task.deletedAt == nil && (!task.isCompleted || finishing[task.id] != nil)
+        let row = TaskAgendaRow(task: task, selected: model.selection == task.id,
+                                showSchedule: showSchedule && task.schedule != .none, showBookmark: !showingBookmarks,
+                                previewQuery: showingBookmarks ? query : "",
+                                reschedule: canPlan ? { schedule in
+            model.perform { try $0.scheduleTask(id: task.id, schedule: schedule) }
+        } : nil, complete: { toggleRow(task) }, open: { selectTask(task.id) })
+        .transition(.opacity)
         .contextMenu {
             if task.deletedAt != nil {
                 Button("恢复任务") { model.perform { try $0.restoreTask(id: task.id) } }
             } else {
-                if !task.isCompleted { planningActions(for: task, today: today) }
-                Button(task.isCompleted ? "设为未完成" : "完成任务") { model.toggleCompletion(task) }
+                if !task.isCompleted {
+                    Button(task.isBookmarked ? "移出备选" : "加入备选",
+                           systemImage: task.isBookmarked ? "bookmark.slash" : "bookmark") {
+                        model.perform { try $0.setBookmarked(id: task.id, bookmarked: !task.isBookmarked) }
+                    }
+                    Divider()
+                    planningActions(for: task, today: today)
+                }
+                Button(task.isCompleted ? "设为未完成" : "完成任务") { toggleRow(task) }
                 Button("移入回收站", role: .destructive) { model.perform { try $0.moveToTrash(id: task.id) } }
             }
         }
         .accessibilityIdentifier("task-\(task.id.uuidString)")
+        if planningFromWeekList {
+            row.highPriorityGesture(weekDrag.gesture(for: task.id, selectedDay: $calendarDay, model: model))
+                .opacity(weekDrag.taskID == task.id ? 0.5 : 1)
+        } else {
+            row.draggable(task.id.uuidString)
+        }
+    }
+
+    private func toggleRow(_ task: TaskSnapshot) {
+        guard !reduceMotion, query.isEmpty, destination.hasQuickEntry, !task.isCompleted else {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { _ = model.toggleCompletion(task) }
+            return
+        }
+        guard let action = model.toggleCompletion(task) else { return }
+        finishing[task.id] = action.id
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard finishing[task.id] == action.id else { return }
+            withAnimation(.easeOut(duration: 0.18)) { finishing[task.id] = nil }
+        }
     }
 
     private func beginContextCapture() {
-        endMacSearch()
-        presentCapture(schedule: contextCaptureSchedule)
+        presentCapture(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
     }
 
     @ViewBuilder
-    private var completionNotice: some View {
-        if let feedback = model.completionFeedback {
-            HStack(spacing: 12) {
-                Image(systemName: feedback.previousValue ? "arrow.uturn.backward" : "checkmark.circle.fill")
-                    .foregroundStyle(AppStyle.accentText(colorScheme))
-                Text(feedback.previousValue ? "已设为未完成" : "已完成").font(.callout)
-                Text(feedback.title).lineLimit(1).foregroundStyle(.secondary).frame(maxWidth: 200, alignment: .leading)
-                Button("撤销") { model.undoCompletion() }.buttonStyle(.borderless).accessibilityIdentifier("undoCompletion")
-                Button { model.completionFeedback = nil } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).accessibilityLabel("关闭完成提示")
-            }
-            .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.2), lineWidth: 0.5) }
-            .task(id: feedback.id) {
-                try? await Task.sleep(for: .seconds(8))
-                if !Task.isCancelled && model.completionFeedback?.id == feedback.id { model.completionFeedback = nil }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func todaySections(on today: Day) -> some View {
-        let overview = TodayTasks(model.active, on: today, timeZone: .current)
+    private func todaySections(_ items: [ListItem], on today: Day) -> some View {
+        let overview = TodayTasks(items, on: today, timeZone: .current)
         if overview.scheduled.isEmpty && overview.earlier.isEmpty {
-            Text(overview.finishedToday.isEmpty ? "今天还没有安排" : "今天的任务都完成了")
-                .foregroundStyle(.secondary)
+            let done = !overview.finishedToday.isEmpty
+            VStack(spacing: 9) {
+                Image(systemName: done ? "checkmark.circle" : "sun.max")
+                    .font(.system(size: 30, weight: .light)).foregroundStyle(AppStyle.accentText(colorScheme))
+                    .accessibilityHidden(true)
+                Text(done ? "今天的任务都完成了" : "今天还没有安排").font(typeface.navigation(size: 13, weight: .semibold))
+                if !done { Text("在下方输入任务，按回车安排到今天。").foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 64)
+            .transition(.opacity)
         }
-        ForEach(overview.scheduled) { todayRow($0, on: today) }
+        if !overview.scheduled.isEmpty {
+            taskRows(overview.scheduled, on: today, showSchedule: false)
+                .transition(.opacity)
+        }
         if !overview.earlier.isEmpty {
-            DisclosureGroup("此前未完成 · \(overview.earlier.count)", isExpanded: $earlierExpanded) {
-                LazyVStack(spacing: 2) {
-                    ForEach(overview.earlier) { todayRow($0, on: today, earlier: true) }
-                }
-            }.accessibilityIdentifier("earlierTasks")
+            DisclosureGroup(isExpanded: $earlierExpanded) {
+                taskRows(overview.earlier, on: today, showSchedule: true)
+            } label: {
+                sectionHeader("此前未完成", count: overview.earlier.count)
+            }
+            .transition(.opacity)
+            .accessibilityIdentifier("earlierTasks")
         }
     }
 
@@ -722,19 +841,14 @@ struct MainView: View {
         }
     }
 
-    private func todoSectionHeader(_ group: TodoSections<TaskSnapshot>.Group, count: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(group.title).font(.subheadline.weight(.semibold))
-            Text("\(count)").font(.subheadline).foregroundStyle(.secondary)
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack(spacing: 7) {
+            Text(title).font(typeface.navigation(size: 13, weight: .semibold))
+            Text("\(count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
         }
-        .padding(.leading, 6).padding(.vertical, 4)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-    }
-
-    @ViewBuilder
-    private func todayRow(_ task: TaskSnapshot, on today: Day, earlier: Bool = false) -> some View {
-        macTaskRow(task, today: today, showSchedule: earlier)
     }
 
     @ViewBuilder
@@ -754,11 +868,11 @@ struct MainView: View {
     private var plannerContent: some View {
         switch section {
         case .week:
-            WeekView(model: model, selectedDay: $calendarDay, create: { beginCapture(day: $0) },
-                     inspectDay: { _ in calendarDrawer = .day })
+            WeekView(model: model, drag: weekDrag, selectedDay: $calendarDay, create: { beginCapture(day: $0) },
+                     inspectDay: { _ in calendarDrawer = .day }, openTask: { selectTask($0) })
         case .month:
             MonthView(model: model, selectedDay: $calendarDay, create: { beginCapture(day: $0) },
-                      inspectDay: { _ in calendarDrawer = .day })
+                      inspectDay: { _ in calendarDrawer = .day }, openTask: { selectTask($0) })
         }
     }
 
@@ -766,18 +880,18 @@ struct MainView: View {
         presentCapture(schedule: day.map { .allDay(start: $0, endExclusive: $0.addingIfPossible(days: 1) ?? $0) } ?? .none)
     }
 
-    private func presentCapture(schedule: TaskSchedule) {
+    private func presentCapture(schedule: TaskSchedule, bookmarked: Bool = false) {
+        guard selectTask(nil) else { return }
+        endMacSearch()
         TaskWritingEditor.finishEditing()
         quickEntryFocused = false
-        captureSession.begin(schedule: schedule)
+        captureSession.begin(schedule: schedule, bookmarked: bookmarked)
         dismissWindow(id: "capture")
-        model.selection = nil
         captureSession.mainWindowID = mainWindowID
     }
 
     private func openURL(_ url: URL) {
         guard let destination = AppDestination(url: url) else { return }
-        showingInfo = false
         switch destination {
         case .today:
             earlierExpanded = true
@@ -785,7 +899,7 @@ struct MainView: View {
         case .todo:
             navigate(.todo)
         case .task(let id):
-            navigate(.todo)
+            guard navigate(.todo) else { return }
             model.openTask(id: id)
         case .calendar(let day, let view):
             openCalendar(day: day, view: view)

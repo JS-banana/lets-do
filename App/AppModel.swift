@@ -11,7 +11,18 @@ final class AppModel: ObservableObject {
     private(set) var unreadableIDs: Set<UUID> = []
     @Published var status = "正在打开任务库…"
     @Published var error: String?
-    @Published var selection: UUID?
+    @Published private(set) var editSession: TaskEditSession?
+    var selection: UUID? {
+        get { editSession?.taskID }
+        set {
+            guard newValue != selection else { return }
+            guard let store, let task = tasks.first(where: { $0.id == newValue }) else {
+                editSession = nil
+                return
+            }
+            editSession = TaskEditSession(task: task, store: store)
+        }
+    }
     @Published var storePath = ""
     @Published var loaded = false
     struct CompletionFeedback: Identifiable {
@@ -21,7 +32,8 @@ final class AppModel: ObservableObject {
         let previousValue: Bool
         let storePath: String
     }
-    @Published var completionFeedback: CompletionFeedback?
+    @Published private(set) var completionFeedback: CompletionFeedback?
+    private var completionTimeout: Task<Void, Never>?
     let capture = CaptureDraft()
     let reminders = MacReminders()
     private var reminderChanges: AnyCancellable?
@@ -52,16 +64,8 @@ final class AppModel: ObservableObject {
     var active: [TaskSnapshot] { tasks.filter { $0.deletedAt == nil } }
 
     func scheduled(on day: Day) -> [TaskSnapshot] {
-        active.filter { $0.schedule.dayRange(in: .current)?.contains(day) == true }.sorted { lhs, rhs in
-            switch (lhs.schedule, rhs.schedule) {
-            case (.allDay, .timed): return true
-            case (.timed, .allDay): return false
-            case (.timed(let first, _, _), .timed(let second, _, _)):
-                if first != second { return first < second }
-            default: break
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
-        }
+        active.filter { $0.schedule.dayRange(in: .current)?.contains(day) == true }
+            .sorted(by: TaskSnapshot.scheduledOrder)
     }
 
     func start() async {
@@ -70,7 +74,7 @@ final class AppModel: ObservableObject {
         capture.detach()
         reminders.attach(nil)
         lastReminderDigest = nil
-        completionFeedback = nil
+        clearCompletionFeedback()
         loaded = false
         tasks = []
         unreadableTasks = 0
@@ -89,17 +93,7 @@ final class AppModel: ObservableObject {
             opened.onHistoryReadFailure = { [weak self] in self?.status = "本机历史读取失败；本机数据保留" }
             store = opened
             storePath = directory.path
-            if !StoreSession.isLocalBuild { try StoreSession.publish(session) }
-            try opened.consumeHistory()
-            if StoreSession.isMacDistributionBuild {
-                // Some unreadable tasks still open the library; none readable at all suggests an
-                // incompatible or damaged library, so startup fails and extensions stay blocked.
-                let first = try opened.readableSnapshots()
-                if first.tasks.isEmpty && first.unreadableCount > 0 {
-                    throw AppError.unavailable("任务库中的任务都无法读取，可能来自更新的版本或已经损坏；没有写入。")
-                }
-            }
-            reload()
+            apply(try opened.startMainSession())
             if selection == nil, previousPath == storePath,
                let previousSelection, tasks.contains(where: { $0.id == previousSelection }) {
                 selection = previousSelection
@@ -117,7 +111,6 @@ final class AppModel: ObservableObject {
             unreadableIDs = []
             selection = nil
             storePath = ""
-            if !StoreSession.isLocalBuild { try? StoreSession.blockExtensions() }
             self.error = "存储未打开：\(error.localizedDescription) 原库已保留。"
             status = "启动失败 · 没有删库重建"
         }
@@ -129,56 +122,59 @@ final class AppModel: ObservableObject {
         if loaded { reload() }
     }
 
-    func reload() {
+    @discardableResult
+    func reload() -> Bool {
         do {
-            guard let store else { return }
-            let read = try store.readableSnapshots()
-            tasks = read.tasks
-            var digest = Hasher()
-            for task in tasks {
-                digest.combine(task.id)
-                digest.combine(task.title)
-                digest.combine(task.isCompleted)
-                digest.combine(task.deletedAt != nil)
-                switch task.schedule {
-                case .none: digest.combine(0)
-                case let .week(start): digest.combine(1); digest.combine(start)
-                case let .allDay(start, end): digest.combine(2); digest.combine(start); digest.combine(end)
-                case let .timed(start, end, zone):
-                    digest.combine(3); digest.combine(start); digest.combine(end); digest.combine(zone)
-                }
-            }
-            let nextDigest = digest.finalize()
-            if lastReminderDigest != nextDigest {
-                lastReminderDigest = nextDigest
-                localChanges.send()
-            }
-            unreadableTasks = read.unreadableCount
-            unreadableIDs = read.unreadableIDs
-            if let id = taskToOpen {
-                if tasks.contains(where: { $0.id == id }) {
-                    taskToOpen = nil
-                    selection = id
-                } else if read.unreadableIDs.contains(id) {
-                    // Keep the request; the task opens once its records can be read again.
-                    if !waitingToOpenNoticeShown {
-                        waitingToOpenNoticeShown = true
-                        error = "这条任务暂时无法读取，原记录已保留；恢复后会自动打开。"
-                    }
-                } else {
-                    taskToOpen = nil
-                    selection = nil
-                    error = "没有找到这条任务。请检查当前任务库。"
-                }
-            }
-            WidgetCenter.shared.reloadAllTimelines()
+            guard let store else { return false }
+            apply(try store.readableSnapshots())
+            return true
         } catch {
-            tasks = []
-            unreadableTasks = 0
-            unreadableIDs = []
-            selection = nil
+            // A transient read error does not mean the library became empty.
             self.error = error.localizedDescription
+            return false
         }
+    }
+
+    private func apply(_ read: TaskStore.ReadableTasks) {
+        tasks = read.tasks
+        var digest = Hasher()
+        for task in tasks {
+            digest.combine(task.id)
+            digest.combine(task.title)
+            digest.combine(task.isCompleted)
+            digest.combine(task.deletedAt != nil)
+            switch task.schedule {
+            case .none: digest.combine(0)
+            case let .week(start): digest.combine(1); digest.combine(start)
+            case let .allDay(start, end): digest.combine(2); digest.combine(start); digest.combine(end)
+            case let .timed(start, end, zone):
+                digest.combine(3); digest.combine(start); digest.combine(end); digest.combine(zone)
+            }
+        }
+        let nextDigest = digest.finalize()
+        if lastReminderDigest != nextDigest {
+            lastReminderDigest = nextDigest
+            localChanges.send()
+        }
+        unreadableTasks = read.unreadableCount
+        unreadableIDs = read.unreadableIDs
+        if let id = taskToOpen {
+            if tasks.contains(where: { $0.id == id }) {
+                taskToOpen = nil
+                selection = id
+            } else if read.unreadableIDs.contains(id) {
+                // Keep the request; the task opens once its records can be read again.
+                if !waitingToOpenNoticeShown {
+                    waitingToOpenNoticeShown = true
+                    error = "这条任务暂时无法读取，原记录已保留；恢复后会自动打开。"
+                }
+            } else {
+                taskToOpen = nil
+                selection = nil
+                error = "没有找到这条任务。请检查当前任务库。"
+            }
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // Success describes the action; snapshot read errors are reported separately by reload().
@@ -195,26 +191,42 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func toggleCompletion(_ task: TaskSnapshot) {
-        guard perform({ try $0.setCompleted(id: task.id, completed: !task.isCompleted) }) else { return }
-        completionFeedback = CompletionFeedback(taskID: task.id, title: task.title,
-                                                previousValue: task.isCompleted, storePath: storePath)
+    @discardableResult
+    func toggleCompletion(_ task: TaskSnapshot) -> CompletionFeedback? {
+        guard perform({ try $0.setCompleted(id: task.id, completed: !task.isCompleted) }) else { return nil }
+        let feedback = CompletionFeedback(taskID: task.id, title: task.title,
+                                          previousValue: task.isCompleted, storePath: storePath)
+        completionTimeout?.cancel()
+        completionFeedback = feedback
+        // The undo window belongs to the action, even if all main windows close.
+        completionTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, self?.completionFeedback?.id == feedback.id else { return }
+            self?.completionFeedback = nil
+        }
+        return feedback
+    }
+
+    private func clearCompletionFeedback() {
+        completionTimeout?.cancel()
+        completionTimeout = nil
+        completionFeedback = nil
     }
 
     func undoCompletion() {
         guard let feedback = completionFeedback, feedback.storePath == storePath,
               let task = tasks.first(where: { $0.id == feedback.taskID }), task.deletedAt == nil,
-              task.isCompleted != feedback.previousValue else { completionFeedback = nil; return }
+              task.isCompleted != feedback.previousValue else { clearCompletionFeedback(); return }
         if perform({ try $0.setCompleted(id: feedback.taskID, completed: feedback.previousValue) }) {
-            completionFeedback = nil
+            clearCompletionFeedback()
         }
     }
 
     func create(title: String, id: UUID, schedule: TaskSchedule = .none,
-                body: String = "", formatting: NoteFormatting? = nil) -> Bool {
-        let saved = perform { try $0.createTask(id: id, title: title, schedule: schedule, body: body, formatting: formatting) }
-        if saved { selection = id }
-        return saved
+                body: String = "", formatting: NoteFormatting? = nil, bookmarked: Bool = false) -> Bool {
+        perform {
+            try $0.createTask(id: id, title: title, schedule: schedule, body: body, formatting: formatting, bookmarked: bookmarked)
+        }
     }
 
     func move(id: UUID, to day: Day) {

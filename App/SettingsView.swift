@@ -3,79 +3,85 @@ import UniformTypeIdentifiers
 import AppKit
 
 struct SettingsView: View {
+    enum Page { case appearance, shortcuts, reminders, storage, about }
+
     @ObservedObject var model: AppModel
-    let close: () -> Void
+    @ObservedObject private var reminders: MacReminders
     @ObservedObject private var captureHotKey = GlobalCaptureHotKey.shared
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showingWidgets = false
     @State private var document: ArchiveDocument?
     @State private var exporting = false
     @State private var importing = false
+    @State private var backupMessage: String?
+    @State private var backupError: String?
+    @State private var storageCheckSucceeded: Bool?
+    @Binding private var page: Page
+    @State private var showingSyncRules = false
+    @State private var showingStorageDetails = false
 
-    init(model: AppModel, close: @escaping () -> Void) {
+    init(model: AppModel, page: Binding<Page>) {
         self.model = model
-        self.close = close
+        reminders = model.reminders
+        _page = page
+    }
+
+    private var pageHeight: CGFloat {
+        switch page {
+        case .appearance: return 374
+        case .shortcuts: return 274
+        case .reminders:
+            if showingSyncRules { return 432 }
+            if reminders.autoSync || reminders.message != nil { return 370 }
+            return 266
+        case .storage: return showingStorageDetails ? 454 : 356
+        case .about: return 244
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("设置").font(.title2.weight(.semibold))
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).accessibilityLabel("关闭设置").keyboardShortcut(.cancelAction)
-                    .frame(minWidth: 28, minHeight: 28)
-            }.padding(24)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        localStorageSettings
-                    }
-                    Divider()
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("快速记录").font(.headline)
-                        Toggle("在任何应用中按 \(GlobalCaptureHotKey.shortcut) 记下一件事", isOn: Binding(get: { captureHotKey.enabled }, set: { captureHotKey.setEnabled($0) }))
-                            .toggleStyle(.switch)
-                            .accessibilityIdentifier("globalCaptureToggle")
-                        Text(captureHotKey.failure ?? "Let’s Do 运行时可用；关闭窗口后应用仍在运行即可。")
-                            .font(.caption).foregroundStyle(captureHotKey.failure == nil ? Color.secondary : Color.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Divider()
-                    MacReminderSyncSettings(reminders: model.reminders)
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("数据").font(.headline)
-                        dataActions.buttonStyle(.borderless)
-                        Text("备份包含任务和已保存的正文版本，可能有私人内容，请妥善保管。恢复只支持空的本机任务库，不会合并或覆盖已有任务。")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Button("小组件布局预览", systemImage: "rectangle.3.group") { showingWidgets = true }
-                        .buttonStyle(.borderless)
-                    DisclosureGroup("存储详情") {
-                        Text(model.storePath).font(.caption.monospaced()).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                    }.font(.callout)
-                    HStack {
-                        Text("Let’s Do").font(.callout.weight(.medium))
-                        Text(appVersion).font(.callout).foregroundStyle(.secondary)
-                        Spacer()
-                        Text("只管去做").font(.callout).foregroundStyle(.secondary)
-                    }
-                }.padding(24)
-            }
+        TabView(selection: $page) {
+            AppearanceSettings()
+                .tabItem { Label("外观", systemImage: "paintbrush") }
+                .tag(Page.appearance)
+            shortcuts
+                .tabItem { Label("快捷入口", systemImage: "bolt") }
+                .tag(Page.shortcuts)
+            MacReminderSyncSettings(reminders: reminders, showingRules: $showingSyncRules)
+                .tabItem { Label("提醒事项", systemImage: "checklist") }
+                .tag(Page.reminders)
+            storage
+                .tabItem { Label("数据", systemImage: "externaldrive") }
+                .tag(Page.storage)
+            AboutView()
+                .tabItem { Label("关于", systemImage: "info.circle") }
+                .tag(Page.about)
         }
-        .frame(width: 460, height: 580)
+        .formStyle(.grouped)
+        .tint(AppStyle.accentText(colorScheme))
+        .frame(width: 564, height: pageHeight)
+        .onAppear {
+            if page != .about && reminders.syncNeedsAttention { page = .reminders }
+        }
+        .onDisappear {
+            if page == .about { page = .appearance }
+        }
+        .onExitCommand { dismiss() }
         .sheet(isPresented: $showingWidgets) {
             WidgetGalleryView(model: model) { url in
                 showingWidgets = false
-                close()
+                dismiss()
                 NSWorkspace.shared.open(url)
             }
         }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json,
                       defaultFilename: "Lets-Do-backup") { result in
-            if case .failure(let error) = result { model.error = error.localizedDescription }
+            document = nil
+            switch result {
+            case .success: backupMessage = "备份已导出"
+            case .failure(let error): reportBackupError(error)
+            }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do {
@@ -83,42 +89,143 @@ struct SettingsView: View {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let archive = try TaskArchive.decode(Data(contentsOf: url))
-                model.perform { try $0.restoreIntoEmptyLocalStore(archive) }
-            } catch { model.error = error.localizedDescription }
+                guard model.loaded, let store = model.store else { throw AppError.unavailable("任务库尚未打开。") }
+                try store.restoreIntoEmptyLocalStore(archive)
+                backupMessage = "已恢复 \(archive.tasks.count) 项任务"
+            } catch { reportBackupError(error) }
+        }
+        .alert("备份操作未完成", isPresented: Binding(get: { backupError != nil }, set: { if !$0 { backupError = nil } })) {
+            Button("知道了") { backupError = nil }
+        } message: { Text(backupError ?? "") }
+        .onChange(of: model.storePath) { _, _ in
+            storageCheckSucceeded = nil
+            backupMessage = nil
         }
     }
 
-    @ViewBuilder
-    private var dataActions: some View {
-        Button("导出 JSON 备份…", systemImage: "square.and.arrow.up") {
-            model.perform { store in document = try ArchiveDocument(data: store.archive().encoded()); exporting = true }
-        }.disabled(!model.loaded)
-        Button("从 JSON 备份恢复…", systemImage: "square.and.arrow.down") { importing = true }
-            .disabled(!model.loaded)
-    }
+    private var shortcuts: some View {
+        Form {
+            Section {
+                Toggle(isOn: Binding(get: { captureHotKey.enabled }, set: { captureHotKey.setEnabled($0) })) {
+                    HStack(spacing: 10) {
+                        Text("全局快捷键")
+                        Text(GlobalCaptureHotKey.shortcut)
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                }
+                .toggleStyle(.switch)
+                .accessibilityIdentifier("globalCaptureToggle")
+            } header: {
+                Text("快速记录")
+            } footer: {
+                if let failure = captureHotKey.failure {
+                    Text(failure).foregroundStyle(.red)
+                } else {
+                    Text("Let’s Do 运行时，可以从任何应用快速记下任务。关闭主窗口后仍可使用。")
+                }
+            }
 
-    private var appVersion: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "–"
-        guard let build = info?["CFBundleVersion"] as? String, build != version else { return "版本 \(version)" }
-        return "版本 \(version)（\(build)）"
-    }
-
-    @ViewBuilder
-    private var localStorageSettings: some View {
-        Label("本机存储", systemImage: "internaldrive").font(.headline)
-        Text("任务库保存在这台 Mac 上，可以导出 JSON 备份。")
-            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        if !model.loaded {
-            Text(model.status).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        Button("检查本机存储") {
-            Task {
-                if model.loaded { model.reload() } else { await model.start() }
+            Section {
+                LabeledContent {
+                    Button("预览布局…") { showingWidgets = true }
+                        .disabled(!model.loaded)
+                        .accessibilityIdentifier("previewWidgets")
+                } label: {
+                    Text("今天、本周计划和月历总览")
+                }
+            } header: {
+                Text("桌面小组件")
+            } footer: {
+                Text(model.loaded ? "在桌面空白处点按右键，选择「编辑小组件」，搜索 Let’s Do 即可添加。"
+                                  : "请先在「数据」页打开任务库，再预览小组件。")
             }
         }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("checkLocalStorage")
+    }
+
+    private var storage: some View {
+        Form {
+            Section {
+                LabeledContent {
+                    Button("导出备份…", action: exportBackup)
+                        .disabled(!model.loaded)
+                        .accessibilityIdentifier("exportBackup")
+                } label: {
+                    settingLabel("备份任务", detail: "导出任务、书签和全部正文版本。")
+                }
+                LabeledContent {
+                    Button("选择备份…") { importing = true }
+                        .disabled(!model.loaded || !model.tasks.isEmpty || model.unreadableTasks > 0)
+                        .accessibilityIdentifier("restoreBackup")
+                } label: {
+                    settingLabel("从备份恢复", detail: restoreHint)
+                }
+                if let backupMessage {
+                    Label(backupMessage, systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("备份与恢复")
+            } footer: {
+                Text("JSON 备份可能含有私人内容，请妥善保管。")
+            }
+
+            Section("本机任务库") {
+                LabeledContent {
+                    Button(model.loaded ? "检查存储" : "重新打开任务库") {
+                        Task {
+                            if model.loaded { storageCheckSucceeded = model.reload() }
+                            else { await model.start() }
+                        }
+                    }
+                    .accessibilityIdentifier("checkLocalStorage")
+                } label: {
+                    Text(storageStatus).fixedSize(horizontal: false, vertical: true)
+                }
+                if !model.storePath.isEmpty {
+                    DisclosureGroup("存储详情", isExpanded: $showingStorageDetails) {
+                        Text(model.storePath).font(.caption.monospaced()).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+
+    private var restoreHint: String {
+        if !model.loaded { return "请先打开本机任务库。" }
+        if model.unreadableTasks > 0 { return "有任务暂时无法读取，不能恢复备份。" }
+        if !model.tasks.isEmpty { return "仅支持空任务库，回收站中的任务也计入在内。" }
+        return "选择 JSON 备份，恢复到当前空任务库。"
+    }
+
+    private func settingLabel(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var storageStatus: String {
+        guard model.loaded else { return model.status }
+        if model.unreadableTasks > 0 { return "有 \(model.unreadableTasks) 条任务暂时无法读取" }
+        guard let storageCheckSucceeded else { return "本机共 \(model.tasks.count) 项任务（含回收站）" }
+        return storageCheckSucceeded ? "已读取 \(model.tasks.count) 项任务（含回收站）" : "读取失败，请重新检查。"
+    }
+
+    private func exportBackup() {
+        guard model.loaded, let store = model.store else { return }
+        do {
+            document = try ArchiveDocument(data: store.archive().encoded())
+            exporting = true
+        } catch { reportBackupError(error) }
+    }
+
+    private func reportBackupError(_ error: Error) {
+        guard (error as? CocoaError)?.code != .userCancelled else { return }
+        backupMessage = nil
+        backupError = error.localizedDescription
     }
 }
 

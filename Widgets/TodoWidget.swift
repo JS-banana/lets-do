@@ -26,9 +26,7 @@ struct TaskProvider: TimelineProvider {
                 let store = try TaskStore(directory: session.directory(), isExtension: true, session: session)
                 defer { try? store.close() }
                 let read = try store.readableSnapshots()
-                let tasks = read.tasks.filter { $0.deletedAt == nil }.map {
-                    CalendarTask(id: $0.id, title: $0.title, schedule: $0.schedule, isCompleted: $0.isCompleted, preview: $0.currentNote?.body ?? "")
-                }
+                let tasks = read.tasks.filter { $0.deletedAt == nil }.map(CalendarTask.init(widgetTask:))
                 store.record("widget.timeline", outcome: "read-local")
                 let now = Date()
                 var calendar = Calendar(identifier: .gregorian)

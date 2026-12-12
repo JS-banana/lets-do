@@ -45,7 +45,7 @@ struct StoreSession: Codable, Equatable, Sendable {
     let namespace: String
     let ready: Bool
 
-    static let modelVersion = 2
+    static let modelVersion = 3
 
     static var isLocalBuild: Bool { !isMacDistributionBuild }
 
@@ -127,18 +127,12 @@ struct StoreSession: Codable, Equatable, Sendable {
         return try Self.checkedDirectory(base.appendingPathComponent(namespace, isDirectory: true))
     }
 
-    static func local() -> StoreSession {
-        StoreSession(modelVersion: modelVersion, namespace: "local-\(requestedRunName ?? "manual")", ready: true)
+    static func local(arguments: [String] = ProcessInfo.processInfo.arguments) throws -> StoreSession {
+        let run = try runName(arguments: arguments)
+        return StoreSession(modelVersion: modelVersion, namespace: "local-\(run ?? "manual")", ready: true)
     }
 
-    private static var requestedRunName: String? {
-        // A launch argument isolates UI automation from the manual prototype store.
-        let args = ProcessInfo.processInfo.arguments
-        let run = args.firstIndex(of: "-LetsDoRun").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
-        return run?.range(of: "^[a-zA-Z0-9-]{1,70}$", options: .regularExpression) != nil ? run : nil
-    }
-
-    private static func validDistributionRunName(_ name: String) -> Bool {
+    private static func validRunName(_ name: String) -> Bool {
         name.range(of: "^[A-Za-z0-9][A-Za-z0-9-]{0,69}\\z", options: .regularExpression) != nil
             && name.lowercased() != "manual"
     }
@@ -146,42 +140,54 @@ struct StoreSession: Codable, Equatable, Sendable {
     private static func validDistributionNamespace(_ namespace: String) -> Bool {
         if namespace == "dist-manual" { return true }
         let prefix = "dist-"
-        return namespace.hasPrefix(prefix) && validDistributionRunName(String(namespace.dropFirst(prefix.count)))
+        return namespace.hasPrefix(prefix) && validRunName(String(namespace.dropFirst(prefix.count)))
     }
 
-    static func distributionRunName(arguments: [String]) throws -> String? {
+    static func runName(arguments: [String]) throws -> String? {
         let markers = arguments.indices.dropFirst().filter { arguments[$0].hasPrefix("-LetsDoRun") }
         guard let index = markers.first else { return nil }
         guard markers.count == 1, arguments[index] == "-LetsDoRun", index + 1 < arguments.count,
-              validDistributionRunName(arguments[index + 1]) else {
+              validRunName(arguments[index + 1]) else {
             throw AppError.invalid("-LetsDoRun 需要一个以字母或数字开头、最多 70 个字母数字或连字符的独立名称，不能使用保留名称 manual；没有使用默认任务库。")
         }
         return arguments[index + 1]
     }
 
-    static func publish(_ session: StoreSession) throws {
-        let base = try baseURL()
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+    private func publish(at base: URL) throws {
+        try JSONEncoder().encode(self).write(to: base.appendingPathComponent("session.json"), options: .atomic)
+    }
+
+    /// Verify the same blocked library under the session lock. A failed first
+    /// read must never expose a ready session, even briefly, to an extension.
+    func activate<T>(at base: URL, prepare: () throws -> T) throws -> T {
         let lock = try StoreFileLock(url: base.appendingPathComponent("session.lock"), mode: LOCK_EX)
         defer { withExtendedLifetime(lock) {} }
-        let data = try JSONEncoder().encode(session)
-        try data.write(to: base.appendingPathComponent("session.json"), options: .atomic)
+        let expected = StoreSession(modelVersion: Self.modelVersion, namespace: namespace, ready: false)
+        guard ready, modelVersion == Self.modelVersion, Self.validDistributionNamespace(namespace),
+              try Self.readPublished(at: base) == expected else {
+            throw AppError.unavailable("任务库会话已变化，请重新打开应用。")
+        }
+        let result = try prepare()
+        try publish(at: base)
+        return result
     }
 
     static func readPublished(at base: URL) throws -> StoreSession {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: base.appendingPathComponent("session.json")))
     }
 
-    @discardableResult
     static func blockExtensions() throws -> StoreSession {
-        let run = try distributionRunName(arguments: ProcessInfo.processInfo.arguments)
+        let run = try runName(arguments: ProcessInfo.processInfo.arguments)
         let base = try baseURL()
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let lock = try StoreFileLock(url: base.appendingPathComponent("session.lock"), mode: LOCK_EX)
+        defer { withExtendedLifetime(lock) {} }
         let previous = FileManager.default.fileExists(atPath: base.appendingPathComponent("session.json").path)
             ? try readPublished(at: base) : nil
         let namespace = try distributionNamespace(run: run, previous: previous)
         let blocked = StoreSession(modelVersion: modelVersion, namespace: namespace, ready: false)
-        try publish(blocked)
+        try blocked.publish(at: base)
         return blocked
     }
 
@@ -195,14 +201,14 @@ struct StoreSession: Codable, Equatable, Sendable {
             }
         }
         guard let run else { return previous?.namespace ?? "dist-manual" }
-        guard validDistributionRunName(run) else {
+        guard validRunName(run) else {
             throw AppError.invalid("无效的测试库名称。")
         }
         return "dist-\(run)"
     }
 
     static func forMainApp(blockedSession: StoreSession?) throws -> StoreSession {
-        if isLocalBuild { return local() }
+        if isLocalBuild { return try local() }
         guard let blockedSession, !blockedSession.ready, blockedSession.modelVersion == modelVersion else {
             throw AppError.unavailable("任务库尚未完成本次启动检查。")
         }
