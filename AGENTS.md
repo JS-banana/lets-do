@@ -15,12 +15,13 @@
 - [README](README.md) 介绍产品和下载入口。[使用指南](docs/USAGE.md) 说明安装、日常操作、提醒事项和备份。
 - [开发说明](docs/DEVELOPMENT.md) 记录配置、源码、数据规则和验证边界。[产品与界面设计](docs/PRODUCT-DESIGN.md) 说明任务语义和界面交互。
 - [Mac 分发说明](docs/MAC-DISTRIBUTION.md) 定义容器、更新助手和系统验收。[提醒事项实现](docs/MAC-REMINDERS.md) 说明 EventKit 关联、权限和真机验收。
-- [发布说明](docs/RELEASING.md) 说明如何构建、验收和公开候选资产。
+- [更新记录](CHANGELOG.md) 面向升级用户。准备发版时按[发布说明](docs/RELEASING.md)填写对应版本、验收候选并核对更新清单。
 
 ## 改动与验证
 
-- 用 `python3 scripts/check.py unit` 跑测试，用 `python3 scripts/check.py distribution-build` 验证分发配置。Local 编译只覆盖开发版。自动运行按[隔离运行](docs/DEVELOPMENT.md#隔离运行)设置 `-LetsDoRun`。
-- 改动用户可见行为时更新使用指南和 README。按[留证与日志](docs/DEVELOPMENT.md#留证与日志)报告结果，原生 GUI 没有实际操作时写明「未验证」。
+- 用 `python3 scripts/check.py unit` 跑测试，用 `python3 scripts/check.py distribution-build` 验证分发配置。脚本与发布检查见[检查与构建](docs/DEVELOPMENT.md#检查与构建)。
+- 自动运行按[隔离运行](docs/DEVELOPMENT.md#隔离运行)设置 `-LetsDoRun`。分发版仍会切换当前用户的小组件会话，日常使用的账户只跑隔离 Local。
+- 改动用户可见行为时更新使用指南和中英文 README。按[留证与日志](docs/DEVELOPMENT.md#留证与日志)报告结果，原生 GUI 没有实际操作时写明「未验证」。
 - 推送到 `main` 并通过 CI 后会自动生成 Release 草稿。只公开已验收的草稿。
 
 ## 数据不变量

@@ -270,7 +270,7 @@ final class WeekTaskOverviewTests: XCTestCase {
         ]
         for (name, items, message, colorScheme) in variants {
             let widget = WidgetCalendarView(date: today.date(in: .current), tasks: items, mode: .week,
-                                            family: .systemMedium, message: message, complete: { _ in })
+                                            family: .systemMedium, message: message, isPreview: true)
                 .environment(\.colorScheme, colorScheme)
             let natural = widget.frame(width: 344).fixedSize(horizontal: false, vertical: true)
             let image = try XCTUnwrap(ImageRenderer(content: natural).nsImage)

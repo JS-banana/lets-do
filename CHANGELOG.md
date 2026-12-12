@@ -1,0 +1,26 @@
+# 更新记录
+
+记录影响使用和升级的变化。安装包、发布日期与各版实测范围见 [GitHub Releases](https://github.com/JS-banana/lets-do/releases)。
+
+## 0.5.0
+
+**升级前**，建议在旧版「设置 → 数据」导出 JSON 备份，并保存正在编辑的任务。首次打开会升级原任务库，保留任务、计划、正文版本和草稿。升级后的任务库无法用旧版打开。JSON 不包含未提交草稿或提醒事项关联。
+
+- 第一行写标题，回车接着写正文。收起已有任务时自动保存。可以插入通用、产品开发或视频制作模板。
+- 给以后想做的事加书签，在「待办 → 备选」按标题或正文查找。添加书签会保留原来的排期。
+- 从侧栏进入日历先看当月。月历按可用高度展示任务，优先显示未完成项。点「待安排」选择一周，再把任务拖到具体日期。
+- 勾选任务后，任务行淡出，工具栏可以撤销。侧栏和列表的字号与间距做了调整。装有小赖字体的 Mac 可以选择只改标题，或把正文和导航一起切换。
+- 设置按外观、快捷入口、提醒事项、数据和关于分组。可预览小组件，在「关于」查看版本、构建号和 GitHub 链接。
+- 修复恢复历史版本后旧草稿重新出现、多窗口编辑相互覆盖和部分长正文无法重新读取的问题。主应用成功读取任务库后才允许小组件访问。
+
+**Upgrading from 0.4.x** — Save open drafts and export a JSON backup before the first launch. Older versions cannot open an upgraded library. The backup excludes drafts and Reminders links.
+
+This release adds a continuous title and note editor, reusable templates, bookmarks with note search, a month-first calendar, and optional Xiaolai typography.
+
+## 0.4.7
+
+修复了 Git 历史调整后对已有安装包的校验。已发布的文件和签名保持原样。[发行记录](https://github.com/JS-banana/lets-do/releases/tag/v0.4.7)
+
+## 0.4.6
+
+在 GitHub 发布正式版后同步应用内更新清单。应用菜单可检查已发布的更新。[发行记录](https://github.com/JS-banana/lets-do/releases/tag/v0.4.6)

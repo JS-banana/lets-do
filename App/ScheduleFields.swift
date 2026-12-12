@@ -393,7 +393,7 @@ struct TaskDatePopover: View {
                     Picker("安排方式", selection: $form.placement) {
                         Text("按日期").tag(ScheduleForm.Placement.day)
                         Text("按周").tag(ScheduleForm.Placement.week)
-                    }.pickerStyle(.segmented).accessibilityIdentifier("scheduleCalendarPlacement")
+                    }.pickerStyle(.segmented).tint(AppStyle.accent).accessibilityIdentifier("scheduleCalendarPlacement")
                     if form.placement == .day {
                         Toggle("跨多天", isOn: $form.spansDays)
                             .accessibilityIdentifier("scheduleMultipleDaysPopover")

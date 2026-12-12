@@ -16,7 +16,7 @@ struct WidgetCalendarView: View {
     var message: String = ""
     var unavailable: Bool = false
     var storeNamespace: String = ""
-    var complete: ((UUID) -> Void)? = nil
+    var isPreview = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.widgetRenderingMode) private var widgetRenderingMode
@@ -875,18 +875,12 @@ struct WidgetCalendarView: View {
     @ViewBuilder
     private func completionButton(_ task: CalendarTask) -> some View {
         let label = task.isCompleted ? "已完成 \(taskTitle(task))" : "完成 \(taskTitle(task))"
-        if let complete {
-            Button {
-                complete(task.id)
-            } label: {
-                Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(task.isCompleted ? Color.secondary : accentForeground)
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(.plain)
-            .disabled(task.isCompleted)
-            .accessibilityLabel(label)
+        if isPreview {
+            Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(task.isCompleted ? Color.secondary : accentForeground)
+                .frame(width: 16, height: 16)
+                .accessibilityLabel(task.isCompleted ? "已完成" : "未完成")
         } else {
             Button(intent: SetTaskCompletedIntent(taskID: task.id, completed: true, namespace: storeNamespace)) {
                 Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")

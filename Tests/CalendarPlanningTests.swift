@@ -2,6 +2,116 @@ import XCTest
 @testable import LetsDo
 
 final class CalendarPlanningTests: XCTestCase {
+    func testWeekBoardSeparatesSpansAndOrdersTimedTasksAcrossTheDSTFold() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let monday = try Day("2026-10-26")
+        let days = (0..<7).map { monday.adding(days: $0) }
+        let sunday = days[6]
+        func item(_ schedule: TaskSchedule) -> CalendarTask {
+            CalendarTask(id: UUID(), title: "拍摄", schedule: schedule, isCompleted: false)
+        }
+        func timed(_ minutes: Double) -> CalendarTask {
+            let start = sunday.date(in: zone).addingTimeInterval(minutes * 60)
+            return item(.timed(start: start, end: start.addingTimeInterval(600), timeZoneID: zone.identifier))
+        }
+        let first = timed(90), repeated = timed(150), day = item(.singleDay(sunday))
+        let prior = item(.allDay(start: monday.adding(days: -3), endExclusive: days[1]))
+        let next = item(.allDay(start: sunday, endExclusive: sunday.adding(days: 3)))
+        let outside = item(.allDay(start: monday.adding(days: -2), endExclusive: monday))
+        let board = WeekBoardTasks([repeated, prior, outside, first, day, next, item(.week(start: monday)),
+                                    item(.none), item(.singleDay(sunday.adding(days: 1)))], days: days, timeZone: zone)
+        XCTAssertEqual(Set(board.spanning.keys), [prior.id, next.id])
+        XCTAssertEqual(board.tasks(on: sunday).map(\.id), [day.id, first.id, repeated.id])
+        XCTAssertTrue(days.dropLast().allSatisfy { board.tasks(on: $0).isEmpty })
+        XCTAssertTrue(board.tasks(on: sunday.adding(days: 1)).isEmpty)
+    }
+
+    func testWeekDropUsesVisibleColumnsAndRejectsTheDrawerAndOutsideRows() throws {
+        let selected = try Day("2026-12-12")
+        let viewport = CGRect(x: 20, y: 45, width: 400, height: 500)
+        let initial = WeekBoardLayout(viewport: viewport, content: CGRect(x: 20, y: 45, width: 700, height: 800))
+        XCTAssertEqual(initial.day(at: CGPoint(x: 20, y: 45), in: selected), try Day("2026-12-07"))
+        XCTAssertEqual(initial.day(at: CGPoint(x: 120, y: 46), in: selected), try Day("2026-12-08"))
+        XCTAssertNil(initial.day(at: CGPoint(x: 421, y: 180), in: selected))
+        let scrolled = WeekBoardLayout(viewport: viewport, content: initial.content.offsetBy(dx: -300, dy: -150))
+        XCTAssertEqual(scrolled.day(at: CGPoint(x: 398, y: 520), in: selected), try Day("2026-12-13"))
+        XCTAssertNil(scrolled.day(at: CGPoint(x: 15, y: 180), in: selected))
+        XCTAssertNil(scrolled.day(at: CGPoint(x: 390, y: 550), in: selected))
+        XCTAssertNil(WeekBoardLayout().day(at: .zero, in: selected))
+    }
+
+    func testMonthGridFitsEveryWeekAndKeepsRoomForTheDayHeader() throws {
+        for (date, expectedWeeks) in [("2021-02-01", 4), ("2026-12-12", 5), ("2027-05-01", 6)] {
+            for height: CGFloat in [0, 250, 418, 456, 698, 1_014] {
+                let layout = MonthLayout.make(month: try Day(date), tasks: [CalendarTask](), timeZone: .gmt,
+                                              prioritizeUnfinished: true) { weeks in
+                    XCTAssertEqual(weeks, expectedWeeks)
+                    let metrics = MonthGridMetrics(height: height, weeks: weeks)
+                    XCTAssertEqual(metrics.rowHeight * CGFloat(weeks), height, accuracy: 0.01)
+                    if metrics.laneCount > 0 {
+                        let bottom = metrics.headerHeight + CGFloat(metrics.laneCount) * metrics.laneHeight
+                        XCTAssertGreaterThanOrEqual(metrics.laneHeight, 19)
+                        XCTAssertLessThanOrEqual(bottom, metrics.rowHeight)
+                    }
+                    return metrics.laneCount
+                }
+                XCTAssertEqual(layout.days.count, expectedWeeks * 7)
+                if height == 0 { XCTAssertEqual(layout.visibleLaneCount, 0) }
+                if height >= 418 { XCTAssertGreaterThanOrEqual(layout.visibleLaneCount, 2) }
+                if height >= 698 { XCTAssertGreaterThan(layout.visibleLaneCount, 2) }
+            }
+        }
+        XCTAssertEqual(MonthGridMetrics(height: 658, weeks: 5).laneCount, 5)
+    }
+
+    func testMonthPendingWeeksIncludeBoundaryWeeksAndOnlyDistinctOpenWeekPlans() throws {
+        let first = try Day("2026-11-30"), last = try Day("2026-12-28")
+        func task(_ day: Day, done: Bool = false) -> CalendarTask {
+            CalendarTask(id: UUID(), title: "待安排", schedule: .week(start: day), isCompleted: done)
+        }
+        let repeated = task(first)
+        let tasks = [repeated, repeated, task(first, done: true), task(last), task(last),
+                     task(first.adding(days: -7)), task(last.adding(days: 7)),
+                     CalendarTask(id: UUID(), title: "有日期", schedule: .singleDay(last), isCompleted: false)]
+        let pending = MonthPendingWeeks(month: try Day("2026-12-12"), tasks: tasks)
+        XCTAssertEqual(pending.counts, [first: 1, last: 2])
+        XCTAssertEqual(pending.total, 3)
+        XCTAssertEqual(MonthPendingWeeks(month: try Day("2027-01-01"), tasks: tasks).counts[last], 2)
+        XCTAssertEqual(MonthPendingWeeks.focusDay(for: first, selectedDay: try Day("2026-12-12")), try Day("2026-12-01"))
+        XCTAssertEqual(MonthPendingWeeks.focusDay(for: last, selectedDay: try Day("2027-01-03")), try Day("2027-01-03"))
+        XCTAssertEqual(MonthPendingWeeks.focusDay(for: last, selectedDay: try Day("2026-12-12")), last)
+    }
+
+    func testMonthOverviewShowsOpenTasksBeforeCompletedAndCountsOnlyHiddenDates() throws {
+        let friday = try Day("2026-12-11")
+        let saturday = friday.adding(days: 1)
+        let sunday = saturday.adding(days: 1)
+        let done = CalendarTask(id: UUID(), title: "已完成", schedule: .allDay(start: friday, endExclusive: sunday), isCompleted: true)
+        let open = CalendarTask(id: UUID(), title: "未完成", schedule: .singleDay(saturday), isCompleted: false)
+        let pending = CalendarTask(id: UUID(), title: "本周待安排", schedule: .week(start: try XCTUnwrap(friday.weekStart)), isCompleted: false)
+        let tasks = [done, open, open, pending]
+        let layout = MonthLayout.make(month: saturday, tasks: tasks, timeZone: .current, prioritizeUnfinished: true) { _ in 1 }
+        XCTAssertEqual(layout.segments.filter { $0.lane == 0 }.map(\.taskID), [open.id])
+        XCTAssertEqual(layout.hiddenCounts[friday], 1)
+        XCTAssertEqual(layout.hiddenCounts[saturday], 1)
+        XCTAssertEqual(layout.hiddenCounts[sunday], 0)
+        let roomy = MonthLayout.make(month: saturday, tasks: tasks, timeZone: .current, prioritizeUnfinished: true) { _ in 2 }
+        XCTAssertEqual(roomy.segments.map(\.id), layout.segments.map(\.id))
+        XCTAssertTrue(roomy.hiddenCounts.values.allSatisfy { $0 == 0 })
+        let widget = MonthLayout.make(month: saturday, tasks: tasks, timeZone: .current, visibleLaneCount: 1)
+        XCTAssertEqual(widget.segments.first?.taskID, done.id)
+        XCTAssertEqual(widget.hiddenCounts[friday], 0)
+    }
+
+    @MainActor
+    func testMonthNavigationRetainsDayAndStopsAtGridBoundaries() throws {
+        XCTAssertEqual(MonthView.shiftedMonth(from: try Day("2026-12-12"), by: 1), try Day("2027-01-12"))
+        XCTAssertEqual(MonthView.shiftedMonth(from: try Day("2024-01-31"), by: 1), try Day("2024-02-29"))
+        XCTAssertEqual(MonthView.shiftedMonth(from: try Day("2026-03-31"), by: -1), try Day("2026-02-28"))
+        XCTAssertNil(MonthView.shiftedMonth(from: try Day("0001-02-01"), by: -1))
+        XCTAssertNil(MonthView.shiftedMonth(from: try Day("9999-11-30"), by: 1))
+    }
+
     func testDateFormRejectsUnrepresentableExclusiveEndWithoutOverflow() throws {
         var form = ScheduleForm()
         form.placement = .day
@@ -67,50 +177,6 @@ final class CalendarPlanningTests: XCTestCase {
                      "\(scheme)://user@capture", "\(scheme)://capture#anything"] {
             XCTAssertNil(AppDestination(url: try XCTUnwrap(URL(string: text))), text)
         }
-    }
-
-    private func timed(_ index: Int, day: Day, start: Double, end: Double, zone: TimeZone = .gmt) -> CalendarTask {
-        CalendarTask(id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index))!, title: "task",
-                     schedule: .timed(start: day.date(in: zone).addingTimeInterval(start * 60),
-                                      end: day.date(in: zone).addingTimeInterval(end * 60), timeZoneID: zone.identifier),
-                     isCompleted: false)
-    }
-
-    func testTimelineOverlapLanesAreStableAndTouchingTasksCanReuseLane() throws {
-        let day = try Day("2026-10-29")
-        let tasks = [timed(1, day: day, start: 540, end: 600), timed(2, day: day, start: 570, end: 660),
-                     timed(3, day: day, start: 600, end: 720), timed(4, day: day, start: 720, end: 780)]
-        let layout = DayTimelineLayout.make(day: day, tasks: tasks, timeZone: .gmt)
-        XCTAssertEqual(layout.blocks.map(\.lane), [0, 1, 0, 0])
-        XCTAssertEqual(layout.blocks.map(\.laneCount), [2, 2, 2, 1])
-        let reordered = DayTimelineLayout.make(day: day, tasks: tasks.reversed(), timeZone: .gmt)
-        XCTAssertEqual(layout.blocks.map(\.id), reordered.blocks.map(\.id))
-    }
-
-    func testTimelineClipsAtMidnightAndExcludesExclusiveEnd() throws {
-        let day = try Day("2026-10-29")
-        let tasks = [timed(1, day: day, start: -30, end: 0), timed(2, day: day, start: -30, end: 30),
-                     timed(3, day: day, start: 1_380, end: 1_500), timed(4, day: day, start: 400, end: 400)]
-        let layout = DayTimelineLayout.make(day: day, tasks: tasks, timeZone: .gmt)
-        XCTAssertEqual(layout.blocks.count, 2)
-        XCTAssertEqual(layout.blocks.map(\.startMinute), [0, 1_380])
-        XCTAssertEqual(layout.blocks.map(\.endMinute), [30, 1_440])
-        let next = DayTimelineLayout.make(day: day.adding(days: 1), tasks: tasks, timeZone: .gmt)
-        XCTAssertEqual(next.blocks.count, 1)
-        XCTAssertEqual(next.blocks.first?.startMinute, 0)
-        XCTAssertEqual(next.blocks.first?.endMinute, 60)
-    }
-
-    func testTimelineKeepsRepeatedDSTHourAndRealDayLength() throws {
-        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
-        let fall = try Day("2026-11-01")
-        let tasks = [timed(1, day: fall, start: 90, end: 120, zone: zone),
-                     timed(2, day: fall, start: 150, end: 180, zone: zone)]
-        let layout = DayTimelineLayout.make(day: fall, tasks: tasks, timeZone: zone)
-        XCTAssertEqual(layout.minuteCount, 1_500)
-        XCTAssertEqual(layout.blocks.map(\.startMinute), [90, 150])
-        XCTAssertEqual(layout.blocks.map(\.laneCount), [1, 1])
-        XCTAssertEqual(DayTimelineLayout.make(day: try Day("2026-03-08"), tasks: [], timeZone: zone).minuteCount, 1_380)
     }
 
     func testScheduleFormShowsInclusiveEndAndRetainsTimedZone() throws {

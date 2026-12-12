@@ -1,9 +1,7 @@
-import Foundation
+import AppKit
 import SwiftUI
 
-import AppKit
-
-// Track intentional body bold separately from the title font and dynamic type size.
+// Only the note stores formatting. Its ranges are always body-relative UTF-16 offsets.
 private let writingBoldAttribute = NSAttributedString.Key("LetsDoBodyBold")
 
 private func writingParagraphStyle(title: Bool) -> NSParagraphStyle {
@@ -13,30 +11,17 @@ private func writingParagraphStyle(title: Bool) -> NSParagraphStyle {
     return style
 }
 
-struct TaskWriting: Equatable {
-    var title = ""
-    var body = ""
-    var formatting: NoteFormatting?
-
-    var hasText: Bool { !title.isEmpty || !body.isEmpty }
-}
-
 struct TaskWritingEditor: View {
-    @Binding private var content: TaskWriting
-    private let autofocus: Bool
-    private let editable: Bool
-    private let minimumHeight: CGFloat
-    private let placeholder: String?
-    @StateObject private var controller = TaskWritingEditorController()
-
-    init(content: Binding<TaskWriting>, autofocus: Bool = false, editable: Bool = true, minimumHeight: CGFloat = 260,
-         placeholder: String? = nil) {
-        _content = content
-        self.autofocus = autofocus
-        self.editable = editable
-        self.minimumHeight = minimumHeight
-        self.placeholder = placeholder
-    }
+    @Binding var content: TaskWriting
+    var autofocus = false
+    let editable: Bool
+    let datePresented: Bool
+    @ObservedObject var controller: TaskWritingEditorController
+    var status = ""
+    var create: (() -> Void)?
+    var canCreate = false
+    var save: (() -> Void)?
+    @Environment(\.taskTypeface) private var typeface
 
     static func finishEditing() {
         if let window = NSApp.keyWindow, window.firstResponder is NSTextView {
@@ -46,262 +31,220 @@ struct TaskWritingEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                TaskWritingPlatformEditor(content: $content, autofocus: autofocus, editable: editable,
-                                          controller: controller)
-                    .frame(minHeight: minimumHeight)
-                    .accessibilityIdentifier("taskWritingEditor")
-                    .accessibilityLabel("任务编辑器；第一段为标题，换行后为正文")
-                if editable && !content.hasText, let placeholder {
-                    Text(placeholder)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 8)
-                        .padding(.leading, 2)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+            TaskWritingPlatformEditor(content: $content, autofocus: autofocus, editable: editable,
+                                      controller: controller, typeface: typeface, save: save)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 22)
+                .onChange(of: datePresented) { _, showing in
+                    if !showing { controller.resumeEditing() }
                 }
-            }
-            .frame(minHeight: minimumHeight)
-        }
-    }
-}
-
-private enum TaskWritingCommand {
-    case bold
-    case bullets
-    case numbers
-}
-
-private final class TaskWritingEditorController: ObservableObject {
-    private var retainedCoordinator: AnyObject?
-
-    func install(retaining coordinator: AnyObject) { retainedCoordinator = coordinator }
-    func detach() { retainedCoordinator = nil }
-}
-
-private struct WritingSplit {
-    let title: String
-    let body: String
-    let hasSeparator: Bool
-    let separatorLocation: Int?
-    let bodyStart: Int
-}
-
-enum WritingListKind {
-    case bullets
-    case numbers
-}
-
-private struct WritingListPrefix {
-    let kind: WritingListKind
-    let range: NSRange
-}
-
-private struct WritingLine {
-    let range: NSRange
-    let fullRange: NSRange
-    let prefix: WritingListPrefix?
-}
-
-enum TaskWritingText {
-    fileprivate static func split(_ text: String) -> WritingSplit {
-        let value = text as NSString
-        let newline = value.range(of: "\n").location
-        guard newline != NSNotFound else {
-            return WritingSplit(title: text, body: "", hasSeparator: false,
-                                separatorLocation: nil, bodyStart: value.length)
-        }
-        let bodyStart = newline + 1
-        return WritingSplit(title: value.substring(to: newline), body: value.substring(from: bodyStart),
-                            hasSeparator: true, separatorLocation: newline, bodyStart: bodyStart)
-    }
-
-    fileprivate static func text(for content: TaskWriting, preservingSeparator: Bool) -> String {
-        if !content.body.isEmpty || preservingSeparator {
-            return content.title + "\n" + content.body
-        }
-        return content.title
-    }
-
-    private static func lines(in text: String, bodyStart: Int) -> [WritingLine] {
-        let value = text as NSString
-        let length = value.length
-        guard bodyStart <= length else { return [] }
-
-        var result: [WritingLine] = []
-        var start = bodyStart
-        while start <= length {
-            let remaining = NSRange(location: start, length: length - start)
-            let newline = value.range(of: "\n", options: [], range: remaining)
-            let end = newline.location == NSNotFound ? length : newline.location
-            let range = NSRange(location: start, length: end - start)
-            let line = value.substring(with: range)
-            let prefix = listPrefix(in: line, location: start)
-            let fullEnd = newline.location == NSNotFound ? end : newline.location + 1
-            result.append(WritingLine(range: range,
-                                      fullRange: NSRange(location: start, length: fullEnd - start),
-                                      prefix: prefix))
-            guard newline.location != NSNotFound else { break }
-            start = newline.location + 1
-        }
-        return result
-    }
-
-    private static func selectedLines(in text: String, bodyStart: Int, selection: NSRange) -> [WritingLine] {
-        let lines = lines(in: text, bodyStart: bodyStart)
-        guard !lines.isEmpty else { return [] }
-        if selection.length == 0 {
-            return lines.filter {
-                selection.location >= $0.range.location && selection.location <= NSMaxRange($0.range)
-            }
-        }
-        return lines.filter { NSIntersectionRange($0.fullRange, selection).length > 0 }
-    }
-
-    private static func listPrefix(in line: String, location: Int) -> WritingListPrefix? {
-        let value = line as NSString
-        if value.length >= 2, value.character(at: 0) == 0x2022, value.character(at: 1) == 0x20 {
-            return WritingListPrefix(kind: .bullets, range: NSRange(location: location, length: 2))
-        }
-
-        var digitEnd = 0
-        while digitEnd < value.length {
-            let scalar = value.character(at: digitEnd)
-            guard scalar >= 0x30 && scalar <= 0x39 else { break }
-            digitEnd += 1
-        }
-        guard digitEnd > 0, value.length >= digitEnd + 2,
-              value.character(at: digitEnd) == 0x2e,
-              value.character(at: digitEnd + 1) == 0x20 else { return nil }
-        return WritingListPrefix(kind: .numbers,
-                                 range: NSRange(location: location, length: digitEnd + 2))
-    }
-
-    private static func prefixText(for kind: WritingListKind, number: Int) -> String {
-        switch kind {
-        case .bullets: return "• "
-        case .numbers: return "\(number). "
-        }
-    }
-
-    static func listReplacements(in text: String, selection: NSRange,
-                                 kind: WritingListKind) -> [(range: NSRange, text: String)] {
-        let split = Self.split(text)
-        guard split.hasSeparator else { return [] }
-        let selected = selectedLines(in: text, bodyStart: split.bodyStart, selection: selection)
-        guard !selected.isEmpty else { return [] }
-        let remove = selected.allSatisfy { $0.prefix?.kind == kind }
-        var replacements: [(range: NSRange, text: String)] = []
-        for (index, line) in selected.enumerated() {
-            if remove {
-                if let prefix = line.prefix, prefix.kind == kind {
-                    replacements.append((prefix.range, ""))
+            if editable || create != nil {
+                Divider().opacity(0.6)
+                HStack(spacing: 2) {
+                    ForEach(TaskWritingCommand.allCases, id: \.self) { command in
+                        NoteFormatButton(command: command, selected: controller.formats.contains(command)) {
+                            controller.input?.command?(command)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if !status.isEmpty {
+                        Text(status).foregroundStyle(.secondary).font(.callout)
+                            .lineLimit(1).help(status)
+                    }
+                    if let create {
+                        TaskEditorSubmitButton(title: "添加", action: create)
+                            .disabled(!canCreate)
+                            .accessibilityIdentifier("captureSave")
+                    }
                 }
-            } else {
-                let range = line.prefix?.range ?? NSRange(location: line.range.location, length: 0)
-                replacements.append((range, prefixText(for: kind, number: index + 1)))
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
-        return replacements
     }
+}
 
-    static func newlineEdit(in text: String, at location: Int)
-        -> (range: NSRange, text: String, selection: NSRange)? {
-        let split = Self.split(text)
-        guard split.hasSeparator,
-              let line = selectedLines(in: text, bodyStart: split.bodyStart,
-                                        selection: NSRange(location: location, length: 0)).first,
-              let prefix = line.prefix,
-              location >= NSMaxRange(prefix.range) else { return nil }
+private enum TaskWritingCommand: String, CaseIterable {
+    case bold = "bold"
+    case bullets = "list.bullet"
+    case numbers = "list.number"
 
-        let value = text as NSString
-        let remainderStart = NSMaxRange(prefix.range)
-        let remainder = value.substring(with: NSRange(location: remainderStart,
-                                                       length: NSMaxRange(line.range) - remainderStart))
-        let replacementRange: NSRange
-        let insertion: String
-        if remainder.trimmingCharacters(in: .whitespaces).isEmpty {
-            replacementRange = line.range
-            insertion = "\n"
-        } else {
-            replacementRange = NSRange(location: location, length: 0)
-            let number = prefix.kind == .numbers ? nextNumber(in: text, line: line) : 0
-            insertion = "\n" + prefixText(for: prefix.kind, number: number)
+    var title: String {
+        switch self {
+        case .bold: "加粗"
+        case .bullets: "项目符号"
+        case .numbers: "编号列表"
         }
-        return (replacementRange, insertion,
-                NSRange(location: replacementRange.location + insertion.utf16.count, length: 0))
     }
+}
 
-    private static func nextNumber(in text: String, line: WritingLine) -> Int {
-        let value = text as NSString
-        guard let prefix = line.prefix else { return 1 }
-        let prefixText = value.substring(with: prefix.range) as NSString
-        let digits = prefixText.substring(to: max(0, prefixText.length - 2))
-        guard let number = Int(digits) else { return 1 }
-        return number == Int.max ? Int.max : number + 1
-    }
+private struct NoteFormatButton: View {
+    let command: TaskWritingCommand
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered = false
 
-    static func adjustedSelection(_ selection: NSRange,
-                                  replacements: [(range: NSRange, text: String)],
-                                  textLength: Int) -> NSRange {
-        func adjusted(_ offset: Int, includeAtOffset: Bool) -> Int {
-            var result = offset
-            for replacement in replacements where replacement.range.location < offset
-                || includeAtOffset && replacement.range.location == offset {
-                result += replacement.text.utf16.count - replacement.range.length
-            }
-            return max(0, min(result, textLength))
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: command.rawValue)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(selected ? AppStyle.accentText(colorScheme) : Color.primary.opacity(0.76))
+                .frame(width: 28, height: 28)
+                .background(selected ? AppStyle.accentText(colorScheme).opacity(0.12) :
+                                Color.primary.opacity(hovered ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
         }
-        let collapsed = selection.length == 0
-        let start = adjusted(selection.location, includeAtOffset: collapsed)
-        let end = adjusted(NSMaxRange(selection), includeAtOffset: true)
-        return NSRange(location: min(start, end), length: max(0, end - start))
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(command == .bold ? "加粗 (⌘B)" : command.title)
+        .accessibilityLabel(command.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("note-\(command.rawValue)")
+    }
+}
+
+@MainActor
+final class TaskWritingEditorController: ObservableObject {
+    fileprivate weak var input: WritingNSTextView?
+    @Published fileprivate var formats = Set<TaskWritingCommand>()
+
+    func insert(_ template: BriefTemplate) {
+        input?.insertTemplate?(template)
     }
 
-    fileprivate static func merged(_ spans: [NoteFormatting.Span]) -> [NoteFormatting.Span] {
-        var result: [NoteFormatting.Span] = []
-        for span in spans.sorted(by: { $0.location < $1.location }) where span.length > 0 {
-            if let last = result.last, last.location + last.length >= span.location {
-                result[result.count - 1].length = max(last.location + last.length,
-                                                      span.location + span.length) - last.location
-            } else {
-                result.append(span)
-            }
+    func resumeEditing() {
+        // The popover releases the window's first responder after it dismisses.
+        DispatchQueue.main.async { [weak self] in
+            guard let input = self?.input, input.isEditable, let window = input.window,
+                  !(window.firstResponder is NSTextView) else { return }
+            window.makeFirstResponder(input)
+        }
+    }
+}
+
+extension TaskWritingText {
+    /// AppKit can leave the caret at its previous location when a replacement is
+    /// outside the selection. Mouse, Tab and formatting commands share this path.
+    @MainActor
+    static func enterBody(in view: NSTextView) {
+        guard view.isEditable, !view.hasMarkedText() else { return }
+        let document = WritingDocument(view.string)
+        if !document.hasSeparator {
+            view.setSelectedRange(NSRange(location: document.titleLength, length: 0))
+            view.insertText("\n", replacementRange: view.selectedRange())
+        }
+        let caret = NSRange(location: min(view.string.utf16.count, document.titleLength + 1), length: 0)
+        view.setSelectedRange(caret)
+        view.scrollRangeToVisible(caret)
+    }
+
+    static func preview(_ revision: NoteRevision, typeface: TaskTypeface = .system) -> AttributedString {
+        var result = AttributedString(revision.body)
+        if typeface.usesHandwritingInNotes { result.font = typeface.note() }
+        for span in revision.formatting?.bold ?? [] {
+            guard let range = Range<AttributedString.Index>(NSRange(location: span.location, length: span.length),
+                                                            in: result) else { continue }
+            result[range].font = typeface.note().bold()
         }
         return result
     }
 }
 
 private final class WritingNSTextView: NSTextView {
-    var commandB: (() -> Void)?
+    var placeholderFont = NSFont.systemFont(ofSize: 18, weight: .semibold)
+    var notePlaceholderFont = NSFont.systemFont(ofSize: 14)
+    var command: ((TaskWritingCommand) -> Void)?
+    var pastePlain: ((String) -> Void)?
+    var insertTemplate: ((BriefTemplate) -> Void)?
+    var save: (() -> Void)?
+    var focusOnAttach = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusIfNeeded()
+    }
+
+    func focusIfNeeded() {
+        guard focusOnAttach, isEditable, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.focusOnAttach, self.isEditable, let window = self.window,
+                  window.makeFirstResponder(self) else { return }
+            self.focusOnAttach = false
+            self.setSelectedRange(NSRange(location: WritingDocument(self.string).titleLength, length: 0))
+            self.scrollRangeToVisible(self.selectedRange())
+        }
+    }
+
+    /// A hint below a title-only task is part of the same text surface. It never
+    /// enters the string, clipboard or accessibility value.
+    private var titleBottom: CGFloat? {
+        guard isEditable, !hasMarkedText(), !string.isEmpty, !string.contains("\n"),
+              let container = textContainer, let layoutManager else { return nil }
+        return textContainerOrigin.y + layoutManager.usedRect(for: container).maxY
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isEditable, !hasMarkedText() else { return }
+        let leading = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0)
+        let secondary = NSColor.secondaryLabelColor
+        if string.isEmpty || string.hasPrefix("\n") {
+            ("任务标题" as NSString).draw(at: NSPoint(x: leading, y: textContainerOrigin.y), withAttributes: [
+                .font: placeholderFont, .foregroundColor: secondary
+            ])
+        } else if let bottom = titleBottom {
+            ("添加正文" as NSString).draw(at: NSPoint(x: leading, y: bottom + 12), withAttributes: [
+                .font: notePlaceholderFont, .foregroundColor: secondary
+            ])
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let bottom = titleBottom, event.clickCount == 1, !event.modifierFlags.contains(.shift),
+           convert(event.locationInWindow, from: nil).y > bottom,
+           window?.makeFirstResponder(self) == true {
+            TaskWritingText.enterBody(in: self)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let save, window?.firstResponder === self, !hasMarkedText(),
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           let key = event.charactersIgnoringModifiers?.lowercased(), key == "s" || key == "\r" {
+            save()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func keyDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command),
+        if let command, event.modifierFlags.contains(.command),
            event.charactersIgnoringModifiers?.lowercased() == "b" {
-            commandB?()
+            command(.bold)
             return
         }
         super.keyDown(with: event)
     }
 
     override func paste(_ sender: Any?) {
-        guard let string = NSPasteboard.general.string(forType: .string) else { return }
-        insertText(string, replacementRange: selectedRange())
+        guard isEditable, let value = NSPasteboard.general.string(forType: .string) else { return }
+        pastePlain?(value)
     }
 }
 
+/// Keep the entire empty note clickable, including after shrinking a long document.
 private final class WritingScrollView: NSScrollView {
     override func layout() {
         super.layout()
         guard let textView = documentView as? WritingNSTextView else { return }
-        let width = contentView.bounds.width
-        guard width > 0 else { return }
-        var frame = textView.frame
-        let height = max(frame.height, contentView.bounds.height)
-        if frame.width != width || frame.height != height {
-            frame.size = NSSize(width: width, height: height)
-            textView.frame = frame
+        let size = contentSize
+        guard size.width > 0, size.height > 0 else { return }
+        let minimum = NSSize(width: 0, height: size.height)
+        if textView.minSize != minimum { textView.minSize = minimum }
+        if textView.frame.width != size.width || textView.frame.height < size.height {
+            textView.setFrameSize(NSSize(width: size.width, height: max(size.height, textView.frame.height)))
         }
     }
 }
@@ -311,13 +254,16 @@ private struct TaskWritingPlatformEditor: NSViewRepresentable {
     let autofocus: Bool
     let editable: Bool
     let controller: TaskWritingEditorController
+    let typeface: TaskTypeface
+    let save: (() -> Void)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(binding: $content, controller: controller)
+        Coordinator(binding: $content, controller: controller, typeface: typeface)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let textView = WritingNSTextView(frame: .zero)
+        let textView = WritingNSTextView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        textView.focusOnAttach = autofocus
         textView.delegate = context.coordinator
         textView.isEditable = editable
         textView.isSelectable = true
@@ -326,259 +272,305 @@ private struct TaskWritingPlatformEditor: NSViewRepresentable {
         textView.usesFontPanel = false
         textView.importsGraphics = false
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 2, height: 8)
+        textView.textContainerInset = NSSize(width: 0, height: 18)
         textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
-                                                        height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = textView.maxSize
+        textView.textContainer?.widthTracksTextView = true
         textView.identifier = NSUserInterfaceItemIdentifier("taskWritingEditor")
         textView.setAccessibilityIdentifier("taskWritingEditor")
-        textView.setAccessibilityLabel("任务编辑器；第一段为标题，换行后为正文")
-        textView.commandB = { [weak coordinator = context.coordinator] in coordinator?.perform(.bold) }
+        textView.setAccessibilityLabel("任务内容，第一行是标题，换行写正文")
+        controller.input = textView
+        textView.command = { [weak coordinator = context.coordinator] in coordinator?.perform($0) }
+        textView.pastePlain = { [weak coordinator = context.coordinator] in coordinator?.paste($0) }
+        textView.insertTemplate = { [weak coordinator = context.coordinator] in coordinator?.insertTemplate($0) }
+        textView.save = save
 
         let scrollView = WritingScrollView(frame: .zero)
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = false
-        scrollView.hasHorizontalScroller = false
+        scrollView.hasVerticalScroller = true
+        scrollView.scrollerStyle = .overlay
         scrollView.autohidesScrollers = true
-        textView.frame = NSRect(x: 0, y: 0, width: 1, height: 300)
         scrollView.documentView = textView
         context.coordinator.textView = textView
-        controller.install(retaining: context.coordinator)
-        context.coordinator.installInitial(content, autofocus: autofocus)
+        context.coordinator.update(binding: $content, editable: editable, typeface: typeface)
         return scrollView
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width > 1,
-              let textView = nsView.documentView as? WritingNSTextView else { return nil }
-        // Measuring must not resize the live NSTextView: SwiftUI probes several
-        // widths, and changing its frame here continuously invalidates layout.
-        let inset = textView.textContainerInset
-        let bounds = textView.attributedString().boundingRect(
-            with: CGSize(width: max(1, width - inset.width * 2), height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading])
-        return CGSize(width: width, height: ceil(max(44, bounds.height + inset.height * 2 + 2)))
-    }
-
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        context.coordinator.update(binding: $content, editable: editable, autofocus: autofocus)
-        if let textView = scrollView.documentView as? WritingNSTextView {
-            textView.isEditable = editable
-        }
+        context.coordinator.textView?.save = save
+        context.coordinator.update(binding: $content, editable: editable, typeface: typeface)
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.textView?.delegate = nil
         coordinator.textView = nil
-        coordinator.controller.detach()
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var binding: Binding<TaskWriting>
         weak var textView: WritingNSTextView?
-        let controller: TaskWritingEditorController
-        var lastPublishedContent: TaskWriting?
-        var hasSeparatorAfterTitle = false
-        var applyingExternal = false
-        var internalEdit = false
-        var isEditable = true
-        var didAutofocus = false
-        var refreshScheduled = false
+        private let controller: TaskWritingEditorController
+        private var typeface: TaskTypeface
+        private var lastValue: TaskWriting?
+        private var internalEdit = false
+        private var refreshScheduled = false
 
-        init(binding: Binding<TaskWriting>, controller: TaskWritingEditorController) {
+        init(binding: Binding<TaskWriting>, controller: TaskWritingEditorController, typeface: TaskTypeface) {
             self.binding = binding
             self.controller = controller
+            self.typeface = typeface
         }
 
-        func installInitial(_ value: TaskWriting, autofocus: Bool) {
-            guard let textView else { return }
-            isEditable = textView.isEditable
-            lastPublishedContent = value
-            hasSeparatorAfterTitle = !value.body.isEmpty && !value.title.isEmpty
-            applyExternal(value, selectEnd: autofocus)
-            if autofocus { focusIfNeeded() }
-        }
-
-        func update(binding: Binding<TaskWriting>, editable: Bool, autofocus: Bool) {
+        func update(binding: Binding<TaskWriting>, editable: Bool, typeface: TaskTypeface) {
             self.binding = binding
-            isEditable = editable
-            textView?.isEditable = editable
             guard let textView else { return }
-            let incoming = binding.wrappedValue
-            if incoming != lastPublishedContent, textView.window?.firstResponder !== textView {
-                let preserve = incoming.title == lastPublishedContent?.title
-                    && incoming.body.isEmpty && lastPublishedContent?.body.isEmpty == true
-                if !preserve { hasSeparatorAfterTitle = incoming.body.isEmpty ? false : true }
-                applyExternal(incoming, selectEnd: true)
+            if textView.isEditable != editable { textView.isEditable = editable }
+            guard !textView.hasMarkedText() else { return }
+            let changedFont = self.typeface != typeface
+            self.typeface = typeface
+            textView.placeholderFont = typeface.editorTitle
+            textView.notePlaceholderFont = typeface.editorBody()
+            let value = binding.wrappedValue
+            if lastValue != value {
+                applyExternal(value, to: textView)
+            } else if changedFont {
+                applyStructuralStyles(textView)
+                updateTypingStyle(in: textView)
             }
-            if autofocus && !didAutofocus { focusIfNeeded() }
-            _ = textView
+            textView.focusIfNeeded()
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard textView.isEditable, !textView.hasMarkedText() else { return false }
+            let doc = WritingDocument(textView.string)
+            let selected = textView.selectedRange()
+            if selector == #selector(NSResponder.insertTab(_:)), NSMaxRange(selected) <= doc.titleLength {
+                TaskWritingText.enterBody(in: textView)
+                return true
+            }
+            if selector == #selector(NSResponder.insertBacktab(_:)), doc.bodySelection(selected) != nil {
+                moveCaret(in: textView, to: doc.titleLength)
+                return true
+            }
+            return false
+        }
+
+        func paste(_ text: String) {
+            guard let textView, textView.isEditable, !textView.hasMarkedText() else { return }
+            let selection = textView.selectedRange()
+            let doc = WritingDocument(textView.string)
+            let paste = TaskWritingText.titlePaste(text)
+            guard let notes = paste.notes, NSMaxRange(selection) <= doc.titleLength else {
+                let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+                textView.insertText(normalized, replacementRange: selection)
+                return
+            }
+            // A paste into the title replaces the selected title text only. Use one native
+            // replacement so undo restores the old title, note and its attributed runs together.
+            let existing = (doc.text as NSString).substring(to: doc.titleLength) as NSString
+            let title = existing.replacingCharacters(in: selection, with: paste.title)
+            let prefix = TaskWriting.notePrefix(notes, beforeExistingBody: doc.bodyRange.length > 0)
+            let insertion = NSMutableAttributedString(string: title + "\n", attributes: attributes(title: true))
+            insertion.append(NSAttributedString(string: prefix, attributes: attributes()))
+            textView.insertText(insertion, replacementRange: NSRange(location: 0, length: doc.bodyStart))
+            moveCaret(in: textView, to: title.utf16.count + 1 + notes.utf16.count)
+        }
+
+        func insertTemplate(_ template: BriefTemplate) {
+            guard let textView, textView.isEditable, !textView.hasMarkedText() else { return }
+            let document = WritingDocument(textView.string)
+            let edit = template.insertion(in: document.body)
+            textView.window?.makeFirstResponder(textView)
+            if !edit.suffix.isEmpty {
+                let suffix = (document.hasSeparator ? "" : "\n") + edit.suffix
+                textView.breakUndoCoalescing()
+                let insertion = NSMutableAttributedString(string: suffix, attributes: attributes())
+                for prompt in template.prompts {
+                    let range = (suffix as NSString).range(of: prompt)
+                    if range.location != NSNotFound { insertion.addAttributes(attributes(bold: true), range: range) }
+                }
+                textView.insertText(insertion, replacementRange: NSRange(location: document.text.utf16.count, length: 0))
+                textView.breakUndoCoalescing()
+            }
+            moveCaret(in: textView, to: document.titleLength == 0 ? 0 : document.titleLength + 1 + edit.caret)
+        }
+
+        private func moveCaret(in textView: NSTextView, to location: Int) {
+            textView.setSelectedRange(NSRange(location: min(location, textView.string.utf16.count), length: 0))
+            textView.scrollRangeToVisible(textView.selectedRange())
+            refreshFormats()
         }
 
         func perform(_ command: TaskWritingCommand) {
-            guard isEditable, let textView, !textView.hasMarkedText() else { return }
+            guard let textView, textView.isEditable, !textView.hasMarkedText() else { return }
             textView.window?.makeFirstResponder(textView)
-            publishCurrentContent()
+            let doc = WritingDocument(textView.string)
+            if let selection = doc.bodySelection(textView.selectedRange()) {
+                let range = doc.inDocument(selection)
+                if textView.selectedRange() != range { textView.setSelectedRange(range) }
+            } else {
+                TaskWritingText.enterBody(in: textView)
+            }
             switch command {
             case .bold: toggleBold(textView)
             case .bullets: toggleList(textView, kind: .bullets)
             case .numbers: toggleList(textView, kind: .numbers)
             }
+            refreshFormats()
         }
 
         func textDidChange(_ notification: Notification) {
-            guard !applyingExternal, !internalEdit, !refreshScheduled else { return }
+            guard !internalEdit, let textView, !textView.hasMarkedText() else { return }
+            // The click or Esc following a paste must see the new draft synchronously.
+            applyStructuralStyles(textView)
+            publishCurrentContent()
+            refreshFormats()
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            if !internalEdit { publishCurrentContent() }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !internalEdit, !refreshScheduled else { return }
             refreshScheduled = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.refreshScheduled = false
-                guard let textView = self.textView, !self.applyingExternal else { return }
-                if !textView.hasMarkedText() { self.applyStructuralStyles(textView) }
-                self.publishCurrentContent()
+                self.refreshFormats()
             }
-        }
-
-        func textDidEndEditing(_ notification: Notification) {
-            publishCurrentContent()
         }
 
         func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange,
                       replacementString: String?) -> Bool {
-            guard isEditable, !applyingExternal, !internalEdit,
-                  replacementString == "\n", affectedCharRange.length == 0,
-                  !textView.hasMarkedText() else { return true }
-            return handleNewline(textView, at: affectedCharRange.location)
+            guard textView.isEditable, !internalEdit, replacementString == "\n",
+                  affectedCharRange.length == 0, !textView.hasMarkedText() else { return true }
+            let document = WritingDocument(textView.string)
+            guard let caret = document.bodySelection(affectedCharRange),
+                  let edit = TaskWritingText.newlineEdit(in: document.body, at: caret.location) else { return true }
+            internalEdit = true
+            textView.insertText(edit.text, replacementRange: document.inDocument(edit.range))
+            internalEdit = false
+            textView.setSelectedRange(document.inDocument(edit.selection))
+            applyStructuralStyles(textView)
+            publishCurrentContent()
+            return false
         }
 
-        private func focusIfNeeded() {
-            guard !didAutofocus, isEditable, let textView else { return }
-            didAutofocus = true
-            DispatchQueue.main.async { [weak textView] in
-                guard let textView else { return }
-                textView.window?.makeFirstResponder(textView)
-                textView.setSelectedRange(NSRange(location: textView.textStorage?.length ?? 0, length: 0))
+        private func attributes(title: Bool = false, bold: Bool = false) -> [NSAttributedString.Key: Any] {
+            let font = title ? typeface.editorTitle : typeface.editorBody(bold: bold)
+            return [.font: font, writingBoldAttribute: bold, .foregroundColor: NSColor.labelColor,
+                    .strokeWidth: typeface.strokeWidth(bold: !title && bold),
+                    .paragraphStyle: writingParagraphStyle(title: title)]
+        }
+
+        private func applyExternal(_ value: TaskWriting, to textView: WritingNSTextView) {
+            internalEdit = true
+            defer { internalEdit = false }
+            let document = WritingDocument(value)
+            let attributed = NSMutableAttributedString(string: document.text, attributes: attributes())
+            attributed.addAttributes(attributes(title: true), range: NSRange(location: 0, length: document.bodyStart))
+            for span in value.formatting?.bold ?? [] {
+                guard span.location >= 0, span.length > 0, span.location <= document.bodyRange.length,
+                      span.length <= document.bodyRange.length - span.location else { continue }
+                let range = document.inDocument(NSRange(location: span.location, length: span.length))
+                attributed.addAttributes(attributes(bold: true), range: range)
             }
-        }
-
-        private func applyExternal(_ value: TaskWriting, selectEnd: Bool) {
-            guard let textView else { return }
-            let text = TaskWritingText.text(for: value, preservingSeparator: hasSeparatorAfterTitle)
-            let split = TaskWritingText.split(text)
-            let attributed = NSMutableAttributedString(string: text)
-            applyBaseAttributes(to: attributed, split: split, formatting: value.formatting)
-            applyingExternal = true
             textView.textStorage?.setAttributedString(attributed)
-            if selectEnd {
-                textView.setSelectedRange(NSRange(location: attributed.length, length: 0))
-            } else {
-                textView.setSelectedRange(NSRange(location: 0, length: 0))
-            }
-            textView.typingAttributes = typingAttributes(for: textView, split: split,
-                                                          at: selectEnd ? attributed.length : 0)
-            applyingExternal = false
-            lastPublishedContent = value
-            hasSeparatorAfterTitle = split.hasSeparator
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+            textView.typingAttributes = attributes(title: true)
+            textView.needsDisplay = true
+            lastValue = value
+            DispatchQueue.main.async { [weak self] in self?.refreshFormats() }
         }
 
         private func applyStructuralStyles(_ textView: NSTextView) {
-            guard !textView.hasMarkedText() else { return }
-            guard let storage = textView.textStorage else { return }
-            let split = TaskWritingText.split(storage.string)
-            let titleEnd = split.hasSeparator ? split.bodyStart : storage.length
-            var changes: [(NSRange, Bool, Bool)] = []
-            storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, range, _ in
-                let pieces = [NSIntersectionRange(range, NSRange(location: 0, length: titleEnd)),
-                              NSIntersectionRange(range, NSRange(location: titleEnd, length: storage.length - titleEnd))]
-                for piece in pieces where piece.length > 0 {
-                    let isTitle = piece.location < titleEnd
-                    let bold = !isTitle && attributes[writingBoldAttribute] as? Bool == true
-                    let font = isTitle ? titleFont() : (bold ? boldFont() : bodyFont())
-                    if ((attributes[.font] as? NSFont).map { $0.isEqual(font) } != true) ||
-                        (attributes[.paragraphStyle] as? NSParagraphStyle)?.isEqual(writingParagraphStyle(title: isTitle)) != true ||
-                        isTitle && attributes[writingBoldAttribute] as? Bool == true {
-                        changes.append((piece, isTitle, bold))
+            guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
+            let document = WritingDocument(storage.string)
+            let heading = attributes(title: true)
+            let normal = attributes()
+            let bold = attributes(bold: true)
+            // Enumerate the two paragraphs separately. One run can cross a newly inserted
+            // newline, and AppKit can extend a paragraph's style past the removed boundary.
+            var changes: [(NSRange, [NSAttributedString.Key: Any])] = []
+            for range in [NSRange(location: 0, length: document.bodyStart), document.bodyRange] where range.length > 0 {
+                storage.enumerateAttributes(in: range) { current, run, _ in
+                    let style = run.location < document.bodyStart ? heading :
+                        (current[writingBoldAttribute] as? Bool == true ? bold : normal)
+                    if !hasStyle(style, in: current) {
+                        changes.append((run, style))
                     }
                 }
             }
-            // Avoid resetting the selection or rewriting unchanged attributes while
-            // TextKit is finishing a keystroke/IME edit. That can move the caret.
             if !changes.isEmpty {
                 storage.beginEditing()
-                for (range, isTitle, bold) in changes {
-                    storage.addAttributes([.font: isTitle ? titleFont() : (bold ? boldFont() : bodyFont()),
-                                           writingBoldAttribute: bold, .foregroundColor: NSColor.labelColor,
-                                           .paragraphStyle: writingParagraphStyle(title: isTitle)], range: range)
-                }
+                for (range, style) in changes { storage.addAttributes(style, range: range) }
                 storage.endEditing()
             }
-            let body = split.hasSeparator && textView.selectedRange().location >= split.bodyStart
-            let bold = body && textView.typingAttributes[writingBoldAttribute] as? Bool == true
-            let font = body ? (bold ? boldFont() : bodyFont()) : titleFont()
-            if (textView.typingAttributes[.font] as? NSFont).map({ $0.isEqual(font) }) != true {
-                textView.typingAttributes = [.font: font, writingBoldAttribute: bold, .foregroundColor: NSColor.labelColor, .paragraphStyle: writingParagraphStyle(title: !body)]
-            }
+            textView.needsDisplay = true
         }
 
-        private func applyBaseAttributes(to attributed: NSMutableAttributedString, split: WritingSplit,
-                                         formatting: NoteFormatting?) {
-            guard attributed.length > 0 else { return }
-            let titleLength = split.hasSeparator ? split.separatorLocation! + 1 : attributed.length
-            attributed.setAttributes([.font: titleFont(), .foregroundColor: NSColor.labelColor, .paragraphStyle: writingParagraphStyle(title: true)],
-                                     range: NSRange(location: 0, length: titleLength))
-            guard split.hasSeparator else { return }
-            let bodyRange = NSRange(location: split.bodyStart, length: attributed.length - split.bodyStart)
-            attributed.setAttributes([.font: bodyFont(), .foregroundColor: NSColor.labelColor, .paragraphStyle: writingParagraphStyle(title: false)], range: bodyRange)
-            for span in formatting?.bold ?? [] {
-                guard span.location >= 0, span.length > 0,
-                      span.location <= split.body.utf16.count,
-                      span.length <= split.body.utf16.count - span.location else { continue }
-                attributed.addAttributes([.font: boldFont(), writingBoldAttribute: true],
-                                        range: NSRange(location: split.bodyStart + span.location, length: span.length))
-            }
+        private func hasStyle(_ style: [NSAttributedString.Key: Any],
+                              in current: [NSAttributedString.Key: Any]) -> Bool {
+            (current[.font] as? NSFont) == style[.font] as? NSFont &&
+            (current[.paragraphStyle] as? NSParagraphStyle) == style[.paragraphStyle] as? NSParagraphStyle &&
+            (current[writingBoldAttribute] as? Bool) == style[writingBoldAttribute] as? Bool &&
+            (current[.strokeWidth] as? CGFloat ?? 0) == (style[.strokeWidth] as? CGFloat ?? 0)
+        }
+
+        private func updateTypingStyle(in textView: NSTextView) {
+            let selected = textView.selectedRange()
+            guard selected.length == 0, !textView.hasMarkedText() else { return }
+            let title = WritingDocument(textView.string).bodySelection(selected) == nil
+            let style = attributes(title: title, bold: !title && isBold(in: textView, range: selected))
+            if !hasStyle(style, in: textView.typingAttributes) { textView.typingAttributes = style }
         }
 
         private func publishCurrentContent() {
-            guard let textView, let storage = textView.textStorage else { return }
-            let split = TaskWritingText.split(storage.string)
-            let spans = boldSpans(in: textView, split: split)
-            let value = TaskWriting(title: split.title, body: split.body,
-                                    formatting: spans.isEmpty ? nil : NoteFormatting(bold: spans))
-            hasSeparatorAfterTitle = split.hasSeparator
-            lastPublishedContent = value
+            guard let textView, !textView.hasMarkedText(), let storage = textView.textStorage else { return }
+            let document = WritingDocument(storage.string)
+            let spans = boldSpans(in: storage, body: document.bodyRange)
+            let formatting = spans.isEmpty ? nil : NoteFormatting(bold: spans)
+            let value = document.content(preserving: lastValue?.title ?? "", formatting: formatting)
+            guard value != lastValue else { return }
+            lastValue = value
             if binding.wrappedValue != value { binding.wrappedValue = value }
         }
 
+        private func refreshFormats() {
+            guard let textView, !textView.hasMarkedText() else { return }
+            let document = WritingDocument(textView.string)
+            let selection = document.bodySelection(textView.selectedRange())
+            var formats = Set<TaskWritingCommand>()
+            if let selection {
+                if isBold(in: textView, range: document.inDocument(selection)) { formats.insert(.bold) }
+                switch TaskWritingText.listKind(in: document.body, selection: selection) {
+                case .bullets: formats.insert(.bullets)
+                case .numbers: formats.insert(.numbers)
+                case nil: break
+                }
+            }
+            updateTypingStyle(in: textView)
+            if formats != controller.formats { controller.formats = formats }
+        }
+
         private func toggleBold(_ textView: NSTextView) {
-            let split = TaskWritingText.split(textView.string)
             let selection = textView.selectedRange()
-            let bodyStart = split.bodyStart
+            let bold = !isBold(in: textView, range: selection)
             if selection.length == 0 {
-                guard split.hasSeparator, selection.location >= bodyStart else { return }
-                let bold = !isTypingBold(in: textView, split: split, location: selection.location)
-                var attributes = textView.typingAttributes
-                attributes[.font] = bold ? boldFont() : bodyFont()
-                attributes[writingBoldAttribute] = bold
-                textView.typingAttributes = attributes
+                textView.typingAttributes = attributes(bold: bold)
                 return
             }
-            guard split.hasSeparator, let storage = textView.textStorage else { return }
-            let selectionEnd = min(NSMaxRange(selection), storage.length)
-            let start = max(selection.location, bodyStart)
-            guard selectionEnd > start else { return }
-            let bodySelection = NSRange(location: start, length: selectionEnd - start)
-            let allBold = isBold(in: textView, range: bodySelection)
-            let oldAttributes = storage.attributedSubstring(from: bodySelection)
-            storage.beginEditing()
-            storage.addAttributes([.font: allBold ? bodyFont() : boldFont(), writingBoldAttribute: !allBold], range: bodySelection)
-            storage.endEditing()
-            registerFormattingUndo(in: textView, range: bodySelection, oldAttributes: oldAttributes)
-            textView.typingAttributes = typingAttributes(for: textView, split: split, at: selection.location)
+            guard let storage = textView.textStorage, NSMaxRange(selection) <= storage.length else { return }
+            let previous = storage.attributedSubstring(from: selection)
+            storage.addAttributes(attributes(bold: bold), range: selection)
+            registerFormattingUndo(in: textView, range: selection, oldAttributes: previous)
             publishCurrentContent()
         }
 
@@ -613,87 +605,47 @@ private struct TaskWritingPlatformEditor: NSViewRepresentable {
             applyStructuralStyles(textView)
             textView.setSelectedRange(selection)
             publishCurrentContent()
+            refreshFormats()
         }
 
         private func toggleList(_ textView: NSTextView, kind: WritingListKind) {
-            guard let storage = textView.textStorage else { return }
-            let text = storage.string
-            let originalSelection = textView.selectedRange()
-            let replacements = TaskWritingText.listReplacements(in: text, selection: originalSelection, kind: kind)
+            let document = WritingDocument(textView.string)
+            guard let selection = document.bodySelection(textView.selectedRange()) else { return }
+            let replacements = TaskWritingText.listReplacements(in: document.body, selection: selection, kind: kind)
             guard !replacements.isEmpty else { return }
             internalEdit = true
+            textView.breakUndoCoalescing()
             for replacement in replacements.reversed() {
-                textView.insertText(replacement.text, replacementRange: replacement.range)
+                textView.insertText(replacement.text, replacementRange: document.inDocument(replacement.range))
             }
+            textView.breakUndoCoalescing()
             internalEdit = false
-            let newSelection = TaskWritingText.adjustedSelection(originalSelection,
-                                                                  replacements: replacements,
-                                                                  textLength: textView.textStorage?.length ?? 0)
-            textView.setSelectedRange(newSelection)
+            let newSelection = TaskWritingText.adjustedSelection(selection, replacements: replacements,
+                textLength: textView.string.utf16.count - document.bodyStart)
+            textView.setSelectedRange(document.inDocument(newSelection))
             applyStructuralStyles(textView)
             publishCurrentContent()
         }
 
-        private func handleNewline(_ textView: NSTextView, at location: Int) -> Bool {
-            let text = textView.string
-            guard let edit = TaskWritingText.newlineEdit(in: text, at: location) else { return true }
-            internalEdit = true
-            textView.insertText(edit.text, replacementRange: edit.range)
-            internalEdit = false
-            textView.setSelectedRange(edit.selection)
-            applyStructuralStyles(textView)
-            publishCurrentContent()
-            return false
-        }
-
-        private func boldSpans(in textView: NSTextView, split: WritingSplit) -> [NoteFormatting.Span] {
-            guard split.hasSeparator, !split.body.isEmpty, let storage = textView.textStorage else { return [] }
-            let range = NSRange(location: split.bodyStart, length: split.body.utf16.count)
+        private func boldSpans(in storage: NSTextStorage, body: NSRange) -> [NoteFormatting.Span] {
             var spans: [NoteFormatting.Span] = []
-            storage.enumerateAttribute(writingBoldAttribute, in: range) { value, subrange, _ in
-                guard value as? Bool == true else { return }
-                spans.append(.init(location: subrange.location - split.bodyStart, length: subrange.length))
+            storage.enumerateAttribute(writingBoldAttribute, in: body) { value, range, _ in
+                if value as? Bool == true {
+                    spans.append(.init(location: range.location - body.location, length: range.length))
+                }
             }
             return TaskWritingText.merged(spans)
         }
 
         private func isBold(in textView: NSTextView, range: NSRange) -> Bool {
-            guard let storage = textView.textStorage else { return false }
-            var allBold = range.length > 0
-            storage.enumerateAttribute(writingBoldAttribute, in: range) { value, _, _ in
-                if value as? Bool != true { allBold = false }
+            if range.length == 0 { return textView.typingAttributes[writingBoldAttribute] as? Bool == true }
+            guard let storage = textView.textStorage, range.location <= storage.length,
+                  range.length <= storage.length - range.location else { return false }
+            var allBold = true
+            storage.enumerateAttribute(writingBoldAttribute, in: range) { value, _, stop in
+                if value as? Bool != true { allBold = false; stop.pointee = true }
             }
             return allBold
-        }
-
-        private func boldAtTextCaret(in textView: NSTextView, split: WritingSplit, location: Int) -> Bool {
-            guard split.hasSeparator, location > split.bodyStart, let storage = textView.textStorage else { return false }
-            let index = min(location - 1, storage.length - 1)
-            return storage.attribute(writingBoldAttribute, at: index, effectiveRange: nil) as? Bool == true
-        }
-
-        private func isTypingBold(in textView: NSTextView, split: WritingSplit, location: Int) -> Bool {
-            textView.typingAttributes[writingBoldAttribute] as? Bool == true
-        }
-
-        private func typingAttributes(for textView: NSTextView, split: WritingSplit, at location: Int)
-            -> [NSAttributedString.Key: Any] {
-            let body = split.hasSeparator && location >= split.bodyStart
-            let bold = body && boldAtTextCaret(in: textView, split: split, location: location)
-            return [.font: bold ? boldFont() : (body ? bodyFont() : titleFont()),
-                    writingBoldAttribute: bold, .foregroundColor: NSColor.labelColor, .paragraphStyle: writingParagraphStyle(title: !body)]
-        }
-
-        private func titleFont() -> NSFont {
-            NSFont.systemFont(ofSize: 18, weight: .semibold)
-        }
-
-        private func bodyFont() -> NSFont {
-            NSFont.systemFont(ofSize: 14, weight: .regular)
-        }
-
-        private func boldFont() -> NSFont {
-            NSFont.systemFont(ofSize: 14, weight: .bold)
         }
     }
 }

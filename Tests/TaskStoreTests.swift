@@ -174,6 +174,36 @@ final class TaskStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testMultilinePasteIsRecoverableBeforeAnyFocusOrDismissCallback() throws {
+        try withStore { store in
+            let draft = CaptureDraft()
+            let today = try Day("2026-12-12")
+            draft.today = { today }
+            draft.attach(to: store, tasks: [])
+            draft.begin(schedule: .none)
+            draft.content = TaskWriting(title: "旧标题", body: "带格式", formatting: NoteFormatting(bold: [.init(location: 1, length: 2)]))
+            let input = TaskWritingText.titlePaste("明天整理资料\r\n📚 工位\r\n书架")
+            var pasted = draft.content
+            _ = pasted.applyTitlePaste(title: input.title, notes: try XCTUnwrap(input.notes))
+            draft.content = pasted
+
+            // Don't call detach() or persist() again. The first write must already be complete.
+            try store.close()
+            let reopened = try TaskStore(directory: store.directory)
+            defer { try? reopened.close() }
+            let restored = CaptureDraft()
+            restored.attach(to: reopened, tasks: [])
+            XCTAssertEqual(restored.id, draft.id)
+            XCTAssertEqual(restored.content.title, "明天整理资料")
+            XCTAssertEqual(restored.content.body, "📚 工位\n书架\n带格式")
+            XCTAssertEqual(restored.content.formatting?.bold, [.init(location: "📚 工位\n书架\n带".utf16.count, length: 2)])
+            XCTAssertEqual(restored.plan.schedule, .singleDay(today.adding(days: 1)))
+            XCTAssertTrue(restored.dateFromTitle)
+            XCTAssertTrue(try reopened.snapshots().isEmpty)
+        }
+    }
+
+    @MainActor
     func testWritingCaptureKeepsBodyFormattingAndDraftAcrossRestart() throws {
         try withStore { store in
             let id = UUID()
@@ -343,15 +373,27 @@ final class TaskStoreTests: XCTestCase {
 
     @MainActor
     func testModelV1MigratesWithoutLosingPlainNotesAndExtensionDoesNotMigrate() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LetsDoV1Migration-\(UUID())")
+        try checkMigration(version: 1, formatting: nil)
+    }
+
+    @MainActor
+    func testModelV2MigratesWithoutChangingFormattingOrAddingBookmarks() throws {
+        try checkMigration(version: 2, formatting: NoteFormatting(bold: [.init(location: 2, length: 7)]))
+    }
+
+    @MainActor
+    private func checkMigration(version: Int, formatting: NoteFormatting?) throws {
+        let name = "ModelV\(version)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LetsDoMigration-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let modelFolder = try XCTUnwrap(Bundle.main.url(forResource: "Model", withExtension: "momd"))
-        let model = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelFolder.appendingPathComponent("ModelV1.mom")))
-        let old = NSPersistentContainer(name: "ModelV1", managedObjectModel: model)
+        let model = try XCTUnwrap(NSManagedObjectModel(contentsOf: modelFolder.appendingPathComponent("\(name).mom")))
+        let old = NSPersistentContainer(name: name, managedObjectModel: model)
         let url = directory.appendingPathComponent("tasks.sqlite")
         let description = NSPersistentStoreDescription(url: url)
         description.shouldAddStoreAsynchronously = false
+        description.setOption(true as NSNumber, forKey: NSPersistentHistoryTrackingKey)
         old.persistentStoreDescriptions = [description]
         var loadError: Error?
         old.loadPersistentStores { _, error in loadError = error }
@@ -361,26 +403,313 @@ final class TaskStoreTests: XCTestCase {
         for (key, value) in ["id": taskID, "recordKey": UUID().uuidString, "title": "V1 original", "createdAt": now, "updatedAt": now, "scheduleJSON": "{\"none\":{}}", "currentRevisionID": noteID] as [String: Any] { task.setValue(value, forKey: key) }
         let note = NSEntityDescription.insertNewObject(forEntityName: "TaskNoteRevision", into: old.viewContext)
         for (key, value) in ["id": noteID, "taskID": taskID, "body": "**literal V1**", "parentIDsJSON": "[]", "createdAt": now, "task": task] as [String: Any] { note.setValue(value, forKey: key) }
+        if let formatting {
+            note.setValue(try formatting.encoded(for: "**literal V1**"), forKey: "formattingJSON")
+        }
         try old.viewContext.save()
+        // Real installs have already consumed history before the model changes.
+        let request = NSPersistentHistoryChangeRequest.fetchHistory(after: nil as NSPersistentHistoryToken?)
+        let history = try XCTUnwrap(old.viewContext.execute(request) as? NSPersistentHistoryResult)
+        let token = try XCTUnwrap((history.result as? [NSPersistentHistoryTransaction])?.last?.token)
+        let bookmark = try NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
+        for process in ["app", "widget"] {
+            try bookmark.write(to: directory.appendingPathComponent("history-\(process).token"))
+        }
         old.viewContext.reset()
         for store in old.persistentStoreCoordinator.persistentStores { try old.persistentStoreCoordinator.remove(store) }
         let before = try Data(contentsOf: url)
         XCTAssertThrowsError(try TaskStore(directory: directory, isExtension: true))
         XCTAssertEqual(try Data(contentsOf: url), before)
         let upgraded = try TaskStore(directory: directory)
+        try upgraded.consumeHistory()
         var snapshot = try XCTUnwrap(upgraded.snapshots().first)
         XCTAssertEqual(snapshot.id, taskID)
         XCTAssertEqual(snapshot.currentNote?.body, "**literal V1**")
-        XCTAssertNil(snapshot.currentNote?.formatting)
+        XCTAssertEqual(snapshot.currentNote?.formatting, formatting)
+        XCTAssertNil(snapshot.bookmarkedAt)
         XCTAssertEqual(snapshot.revisions.count, 1)
         try upgraded.saveNoteRevision(taskID: taskID, id: UUID(), body: "new", parentIDs: [noteID], formatting: NoteFormatting(bold: [.init(location: 0, length: 3)]))
         snapshot = try XCTUnwrap(upgraded.snapshots().first)
         XCTAssertEqual(snapshot.revisions.count, 2)
+        XCTAssertEqual(snapshot.currentNote?.parentIDs, [noteID])
+        let oldArchive = TaskArchive(formatVersion: 1, modelVersion: version, exportedAt: now, tasks: [snapshot])
+        let decoded = try TaskArchive.decode(oldArchive.encoded())
+        XCTAssertNil(decoded.tasks.first?.bookmarkedAt)
+        try upgraded.setBookmarked(id: taskID, bookmarked: true)
         let archive = try upgraded.archive()
+        XCTAssertNotNil(archive.tasks.first?.bookmarkedAt)
+        XCTAssertEqual(archive.tasks.first?.revisions, snapshot.revisions)
         try upgraded.close()
         let extensionStore = try TaskStore(directory: directory, isExtension: true)
         defer { try? extensionStore.close() }
+        try extensionStore.consumeHistory()
         XCTAssertEqual(try extensionStore.snapshots(), archive.tasks)
+    }
+
+    @MainActor
+    func testEditorKeepsCommittedTextAndNextParentWithoutAListRefresh() throws {
+        try withStore { store in
+            let id = UUID()
+            try store.createTask(id: id, title: "原题", body: "A")
+            let stale = try XCTUnwrap(store.snapshots().first)
+            let session = TaskEditSession(task: stale, store: store)
+            session.edit(TaskWriting(title: "新标题", body: "B"), in: stale)
+            let firstID = try XCTUnwrap(store.drafts().first?.id)
+            // The screen still has the old snapshot, as when a post-save read fails.
+            try session.commit(title: session.titleChange)
+            XCTAssertEqual(session.writing, TaskWriting(title: "新标题", body: "B"))
+            XCTAssertFalse(session.changed)
+            XCTAssertTrue(try store.drafts().isEmpty)
+            session.edit(TaskWriting(title: "新标题", body: "C"), in: stale)
+            XCTAssertEqual(try store.drafts().first?.parentIDs, [firstID])
+            try session.commit(title: session.titleChange)
+            let latest = try XCTUnwrap(store.snapshots().first)
+            XCTAssertEqual(latest.heads.map(\.body), ["C"])
+            XCTAssertEqual(latest.currentNote?.parentIDs, [firstID])
+            XCTAssertEqual(latest.revisions.count, 3)
+        }
+    }
+
+    @MainActor
+    func testTitleOnlyCommitAdoptsTheConcurrentNoteAndItsParent() throws {
+        try withStore { store in
+            let id = UUID(), remote = UUID()
+            try store.createTask(id: id, title: "原题", body: "A")
+            let stale = try XCTUnwrap(store.snapshots().first)
+            let session = TaskEditSession(task: stale, store: store)
+            session.edit(TaskWriting(title: "新标题", body: "A"), in: stale)
+            try store.saveNoteRevision(taskID: id, id: remote, body: "外部编辑", parentIDs: [id])
+            try session.commit(title: session.titleChange)
+            XCTAssertEqual(session.writing, TaskWriting(title: "新标题", body: "外部编辑"))
+            XCTAssertEqual(try store.snapshots().first?.revisions.count, 2)
+            session.edit(TaskWriting(title: "新标题", body: "补充"), in: stale)
+            XCTAssertEqual(try store.drafts().first?.parentIDs, [remote])
+        }
+    }
+
+    @MainActor
+    func testRevertingARecoveredDraftWhoseIDIsAlreadyCommittedRetiresItsSource() throws {
+        try withStore { store in
+            let id = UUID()
+            try store.createTask(id: id, title: "原题", body: "A")
+            let task = try XCTUnwrap(store.snapshots().first)
+            let source = LocalDraft(formatVersion: 1, id: id, taskID: id, kind: .editor,
+                                    title: task.title, body: "B", parentIDs: [], updatedAt: Date())
+            try store.saveDraft(source)
+            let session = TaskEditSession(task: task, store: store)
+            XCTAssertEqual(session.writing.body, "B")
+            XCTAssertTrue(session.restore(try XCTUnwrap(task.currentNote), in: task))
+            XCTAssertTrue(try store.drafts().isEmpty)
+            XCTAssertEqual(TaskEditSession(task: task, store: store).writing.body, "A")
+
+            try store.saveDraft(source)
+            let next = TaskEditSession(task: task, store: store)
+            next.edit(TaskWriting(title: task.title, body: String(repeating: "x", count: 1_000_001)), in: task)
+            XCTAssertEqual(try store.drafts().map(\.id), [id])
+            next.edit(TaskWriting(title: task.title, body: "C"), in: task)
+            let drafts = try store.drafts()
+            XCTAssertEqual(drafts.map(\.body), ["C"])
+            XCTAssertNotEqual(drafts.first?.id, id)
+        }
+    }
+
+    @MainActor
+    func testRestoringARevisionReplacesTheCurrentDraftInsteadOfReplayingIt() throws {
+        try withStore { store in
+            let id = UUID(), second = UUID()
+            try store.createTask(id: id, title: "测试", body: "第一稿")
+            try store.updateContent(id: id, title: nil, revisionID: second, body: "第二稿",
+                                    formatting: nil, parentIDs: [id])
+            let task = try XCTUnwrap(store.snapshots().first)
+            let original = try XCTUnwrap(task.revisions.first { $0.id == id })
+            let current = try XCTUnwrap(task.currentNote)
+            let session = TaskEditSession(task: task, store: store)
+            session.edit(TaskWriting(title: task.title, body: "临时内容"), in: task)
+            let draftID = try XCTUnwrap(store.drafts().first?.id)
+            XCTAssertTrue(session.restore(original, in: task))
+            let drafts = try store.drafts()
+            XCTAssertEqual(drafts.map(\.id), [draftID])
+            XCTAssertEqual(drafts.first?.body, original.body)
+            XCTAssertEqual(drafts.first?.parentIDs, [second])
+            let reopened = TaskEditSession(task: task, store: store)
+            XCTAssertEqual(reopened.writing.body, original.body)
+            XCTAssertTrue(reopened.restore(current, in: task))
+            XCTAssertTrue(try store.drafts().isEmpty)
+            XCTAssertFalse(reopened.changed)
+            XCTAssertEqual(TaskEditSession(task: task, store: store).writing.body, current.body)
+            XCTAssertEqual(try store.snapshots().first?.revisions, task.revisions)
+        }
+    }
+
+    @MainActor
+    func testFailedRestoreKeepsInMemoryEditsAndTheLastDurableDraft() throws {
+        try withStore { store in
+            let id = UUID()
+            try store.createTask(id: id, title: "测试", body: "原文")
+            let task = try XCTUnwrap(store.snapshots().first)
+            let session = TaskEditSession(task: task, store: store)
+            let editing = TaskWriting(title: "", body: "编辑中")
+            session.edit(editing, in: task)
+            try store.close()
+            XCTAssertFalse(session.restore(try XCTUnwrap(task.currentNote), in: task))
+            XCTAssertEqual(session.writing, editing)
+            XCTAssertNotNil(session.error)
+            let reopened = try TaskStore(directory: store.directory)
+            defer { try? reopened.close() }
+            XCTAssertEqual(TaskEditSession(task: task, store: reopened).writing, editing)
+        }
+    }
+
+    @MainActor
+    func testChoosingAnOlderLocalDraftPreservesBothEditorsAndTheirParents() throws {
+        try withStore { store in
+            let id = UUID()
+            try store.createTask(id: id, title: "测试", body: "原文")
+            let task = try XCTUnwrap(store.snapshots().first)
+            let older = LocalDraft(formatVersion: 1, id: UUID(), taskID: id, kind: .editor,
+                                   title: task.title, body: "另一份", parentIDs: [id], updatedAt: .distantPast)
+            let newest = LocalDraft(formatVersion: 1, id: UUID(), taskID: id, kind: .editor,
+                                    title: task.title, body: "打开的草稿", parentIDs: [id], updatedAt: Date())
+            try store.saveDraft(older)
+            try store.saveDraft(newest)
+            let session = TaskEditSession(task: task, store: store)
+            XCTAssertEqual(session.writing.body, newest.body)
+            XCTAssertTrue(session.switchDraft(to: older, in: task))
+            XCTAssertEqual(session.writing.body, older.body)
+            XCTAssertEqual(session.otherDrafts.map(\.id), [newest.id])
+            let drafts = try store.drafts()
+            XCTAssertEqual(Set(drafts.map(\.id)), [older.id, newest.id])
+            XCTAssertTrue(drafts.allSatisfy { $0.parentIDs == [id] })
+        }
+    }
+
+    @MainActor
+    func testEscapedDraftSurvivesRestartAlongsideOtherDrafts() throws {
+        try withStore { store in
+            let long = LocalDraft(formatVersion: 1, id: UUID(), taskID: UUID(), kind: .editor,
+                                  title: "引文", body: String(repeating: "\"", count: 1_000_000),
+                                  parentIDs: [], updatedAt: Date())
+            let other = LocalDraft(formatVersion: 1, id: UUID(), taskID: UUID(), kind: .capture,
+                                   title: "速记", body: "仍可恢复", parentIDs: [], updatedAt: Date())
+            try store.saveDraft(long)
+            try store.saveDraft(other)
+            try store.close()
+            let reopened = try TaskStore(directory: store.directory)
+            defer { try? reopened.close() }
+            let drafts = try reopened.drafts()
+            XCTAssertEqual(drafts.count, 2)
+            XCTAssertEqual(drafts.first { $0.id == other.id }?.body, other.body)
+            XCTAssertTrue(drafts.first { $0.id == long.id }?.body == long.body)
+        }
+    }
+
+    @MainActor
+    func testBookmarkKeepsOneTaskThroughCompletionTrashAndBackup() throws {
+        try withStore { store in
+            let id = UUID(), plan = TaskSchedule.singleDay(try Day("2026-12-14"))
+            let format = NoteFormatting(bold: [.init(location: 2, length: 2)])
+            try store.createTask(id: id, title: "短片", schedule: plan, body: "🙂河边骑行", formatting: format, bookmarked: true)
+            try store.createTask(id: id, title: "重试不修改标记")
+            let original = try XCTUnwrap(store.snapshots().first)
+            XCTAssertNotNil(original.bookmarkedAt)
+            try store.setBookmarked(id: id, bookmarked: true)
+            XCTAssertEqual(try store.snapshots().first?.bookmarkedAt, original.bookmarkedAt)
+            try store.createTask(id: UUID(), title: "同名短片", body: "河边骑行")
+            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots(), matching: "河边").map(\.id), [id])
+            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots(), matching: "短片").map(\.id), [id])
+            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots(), matching: "其他").isEmpty)
+
+            try store.setCompleted(id: id, completed: true)
+            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots()).isEmpty)
+            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots(), including: [id]).count, 1)
+            try store.setCompleted(id: id, completed: false)
+            try store.moveToTrash(id: id)
+            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots()).isEmpty)
+            XCTAssertThrowsError(try store.setBookmarked(id: id, bookmarked: false))
+            try store.restoreTask(id: id)
+            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots()).map(\.id), [id])
+            let archive = try TaskArchive.decode(store.archive().encoded())
+            try withStore { restored in
+                try restored.restoreIntoEmptyLocalStore(archive)
+                let task = try XCTUnwrap(TodoFilter.bookmarked.tasks(in: restored.snapshots()).first)
+                XCTAssertEqual(task.id, id)
+                XCTAssertEqual(task.schedule, plan)
+                XCTAssertEqual(task.currentNote?.formatting, format)
+                XCTAssertEqual(task.currentNote?.body, original.currentNote?.body)
+                XCTAssertEqual(try XCTUnwrap(task.bookmarkedAt).timeIntervalSince1970,
+                               try XCTUnwrap(original.bookmarkedAt).timeIntervalSince1970, accuracy: 0.001)
+            }
+            try store.setBookmarked(id: id, bookmarked: false)
+            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots()).isEmpty)
+            let task = try XCTUnwrap(store.snapshots().first { $0.id == id })
+            XCTAssertEqual(task.revisions, original.revisions)
+            XCTAssertEqual(task.schedule, plan)
+            XCTAssertEqual(task.title, original.title)
+        }
+    }
+
+    @MainActor
+    func testBlankCaptureKeepsManualBookmarkUntilItSwitchesLibraries() throws {
+        try withStore { first in
+            let draft = CaptureDraft()
+            draft.attach(to: first, tasks: [])
+            draft.begin(bookmarked: true)
+            draft.begin(bookmarked: false)
+            XCTAssertFalse(draft.bookmarked, "A default may follow the new entry point")
+            draft.bookmarked = true
+            draft.begin(bookmarked: false)
+            XCTAssertTrue(draft.bookmarked)
+            draft.bookmarked = false
+            draft.begin(bookmarked: true)
+            XCTAssertFalse(draft.bookmarked)
+            XCTAssertTrue(try first.drafts().isEmpty)
+            try withStore { second in
+                draft.attach(to: second, tasks: [])
+                draft.begin(bookmarked: true)
+                XCTAssertTrue(draft.bookmarked)
+            }
+        }
+    }
+
+    @MainActor
+    func testProgrammaticDismissalRespectsBlockedDraftAndModalState() {
+        let handle = InspectorDismissal.Handle()
+        XCTAssertTrue(handle.closeIfNeeded())
+        var calls = 0
+        let editor = InspectorDismissal.Coordinator(enabled: false) { calls += 1; return false }
+        handle.current = editor
+        XCTAssertFalse(handle.closeIfNeeded())
+        XCTAssertEqual(calls, 0)
+        editor.enabled = true
+        XCTAssertFalse(handle.closeIfNeeded())
+        XCTAssertEqual(calls, 1)
+        editor.dismiss = { true }
+        XCTAssertTrue(handle.closeIfNeeded())
+    }
+
+    @MainActor
+    func testBookmarkChoiceFollowsDraftAcrossEntryPointsAndRestart() throws {
+        try withStore { store in
+            let draft = CaptureDraft()
+            draft.begin(bookmarked: true)
+            draft.attach(to: store, tasks: [])
+            draft.content = TaskWriting(title: "周末骑行", body: "先写想法")
+            draft.begin()
+            XCTAssertTrue(draft.bookmarked)
+            let restored = CaptureDraft()
+            restored.attach(to: store, tasks: [])
+            XCTAssertTrue(restored.bookmarked)
+            XCTAssertEqual(restored.content, draft.content)
+            restored.bookmarked = false
+            restored.begin(bookmarked: true)
+            XCTAssertFalse(restored.bookmarked)
+            XCTAssertNil(try store.drafts().first?.captureBookmarked)
+            let second = CaptureDraft()
+            second.attach(to: store, tasks: [])
+            XCTAssertFalse(second.bookmarked)
+            XCTAssertEqual(second.id, draft.id)
+            XCTAssertEqual(second.content, draft.content)
+        }
     }
 
     @MainActor

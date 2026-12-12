@@ -37,10 +37,9 @@ struct MacReminderSettingsHint: View {
     var body: some View {
         if reminders.syncNeedsAttention {
             Label("提醒事项同步需处理", systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.orange)
+                .font(.callout).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("reminderSyncAttention")
-        } else {
-            Text("本机存储").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -105,6 +104,7 @@ struct MacReminderImportView: View {
 
 struct MacReminderSyncSettings: View {
     @ObservedObject var reminders: MacReminders
+    @Binding var showingRules: Bool
     private struct Preview: Equatable {
         let store: ObjectIdentifier
         let list: MacReminderList
@@ -115,26 +115,74 @@ struct MacReminderSyncSettings: View {
     @State private var confirming = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("提醒事项").font(.headline)
-            Toggle("与提醒事项同步", isOn: Binding(get: { reminders.autoSync }, set: { on in
-                Task {
-                    if on { await prepare() }
-                    else { await reminders.setAutoSync(false) }
+        Form {
+            Section {
+                if !reminders.authorized && reminders.canRequestPermission {
+                    LabeledContent {
+                        Button("允许访问…") { Task { await reminders.requestPermission() } }
+                            .disabled(reminders.busy)
+                            .accessibilityIdentifier("requestRemindersAccess")
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("使用 Apple 提醒事项")
+                            Text("在 iPhone 上查看和完成 Mac 里的任务。")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    MacReminderListPicker(reminders: reminders, showsAccountHint: false)
                 }
-            }))
-            .toggleStyle(.switch)
-            .disabled(!reminders.autoSync && (!reminders.authorized || reminders.selectedListID == nil || reminders.busy))
-            .accessibilityIdentifier("autoSyncReminders")
-            MacReminderListPicker(reminders: reminders)
-            Text("Let’s Do 运行时会同步任务标题、安排和完成状态，也会导入所选清单的新提醒。手机上勾选完成会回写；改名、改日期或删除提醒会保留 Mac 原任务。切换清单会暂停同步。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if reminders.autoSync {
-                Text("已同步 \(reminders.syncSummary.synced) 条")
-                if reminders.syncSummary.needsReview > 0 { Text("\(reminders.syncSummary.needsReview) 条需要核对") }
-                if reminders.syncSummary.unlinked > 0 { Text("\(reminders.syncSummary.unlinked) 条未自动关联或导入") }
+                // Keep the off switch reachable if a connected account loses access.
+                if reminders.autoSync || (reminders.authorized && reminders.selectedListID != nil) {
+                    Toggle("与提醒事项同步", isOn: Binding(get: { reminders.autoSync }, set: { on in
+                        Task {
+                            if on { await prepare() }
+                            else { await reminders.setAutoSync(false) }
+                        }
+                    }))
+                    .toggleStyle(.switch)
+                    .disabled(!reminders.autoSync && reminders.busy)
+                    .accessibilityIdentifier("autoSyncReminders")
+                }
+            } header: {
+                Text(reminders.authorized ? "同步清单" : "访问权限")
+            } footer: {
+                if !reminders.authorized && reminders.autoSync {
+                    Text("恢复访问后会继续同步原清单。如需暂停，请先关闭同步。")
+                } else if !reminders.authorized {
+                    Text("允许访问后，选择一份清单，再决定是否开启同步。")
+                } else if reminders.selectedListID == nil {
+                    Text("请先选择清单。要在 iPhone 上使用，请选择 iCloud 账户下的清单。")
+                } else {
+                    Text("更换清单会暂停同步。要在 iPhone 上使用，请选择 iCloud 清单。")
+                }
             }
-            if let message = reminders.message { Text(message).font(.callout).textSelection(.enabled) }
+
+            if reminders.autoSync || reminders.message != nil {
+                Section("同步状态") {
+                    if reminders.autoSync {
+                        LabeledContent("已同步", value: "\(reminders.syncSummary.synced) 条")
+                        if reminders.syncSummary.needsReview > 0 {
+                            LabeledContent("需要核对", value: "\(reminders.syncSummary.needsReview) 条")
+                        }
+                        if reminders.syncSummary.unlinked > 0 {
+                            LabeledContent("未自动关联或导入", value: "\(reminders.syncSummary.unlinked) 条")
+                        }
+                    }
+                    if let message = reminders.message {
+                        Text(message).font(.callout).textSelection(.enabled)
+                    }
+                }
+            }
+
+            Section {
+                DisclosureGroup("哪些变化会同步？", isExpanded: $showingRules) {
+                    Text("Let’s Do 运行时，会导入清单里的新提醒，并同步任务标题、日期和完成状态。")
+                    Text("手机上改名、改日期或勾选完成会更新 Mac 任务。两边同时修改同一项时以 Mac 为准。取消勾选或删除提醒会保留 Mac 任务。")
+                    Text("在 Mac 把任务移入回收站，会删除对应的同步提醒。关闭同步后，已关联提醒的完成状态仍可传回 Mac。")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .task { await reminders.refresh(forPreview: true) }
         .alert("开启提醒事项同步？", isPresented: $confirming, presenting: preview) { previous in
@@ -166,6 +214,7 @@ struct MacReminderSyncSettings: View {
 
 struct MacReminderListPicker: View {
     @ObservedObject var reminders: MacReminders
+    var showsAccountHint = true
 
     var body: some View {
         if reminders.authorized {
@@ -180,12 +229,12 @@ struct MacReminderListPicker: View {
                     }
                 }
                 Button("刷新", systemImage: "arrow.clockwise") { Task { await reminders.refresh() } }
-                    .labelStyle(.iconOnly)
+                    .labelStyle(.iconOnly).help("刷新清单")
             }.disabled(reminders.busy)
             if reminders.lists.isEmpty && !reminders.busy {
                 Text("没有可用的可写清单。请先在系统提醒事项中创建清单，然后刷新。")
                     .font(.callout).foregroundStyle(.secondary)
-            } else {
+            } else if showsAccountHint {
                 Text("要在 iPhone 上使用，请选择 iCloud 账户下的清单。").font(.callout).foregroundStyle(.secondary)
             }
         } else if reminders.canRequestPermission {
@@ -203,6 +252,7 @@ struct MacReminderHandoffView: View {
     let task: TaskSnapshot
     let isCurrent: () -> Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.taskTypeface) private var typeface
     @State private var includesDue = false
     @State private var due = Date()
     @State private var sending = false
@@ -215,7 +265,7 @@ struct MacReminderHandoffView: View {
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text(task.title).font(.headline)
+            Text(task.title).font(typeface.title())
             if let list = reminders.handoffListLabel(for: task.id) {
                 Text("原清单：\(list)").font(.callout).foregroundStyle(.secondary)
             }

@@ -1,29 +1,33 @@
 import SwiftUI
 
+extension Day {
+    // The month and week grids both include days from adjacent months.
+    var supportsCalendarGrid: Bool {
+        let month = rawValue.prefix(7)
+        return month > "0001-01" && month < "9999-12"
+    }
+}
+
 struct CalendarDateButton: View {
     @Binding var day: Day
     let title: String
-    var minimumHeight: CGFloat = 44
     @State private var showingPicker = false
 
     var body: some View {
         Button { showingPicker = true } label: {
             HStack(spacing: 5) {
-                Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-            }.frame(minHeight: minimumHeight, alignment: .leading)
+                Text(title).font(.system(size: 21, weight: .semibold)).foregroundStyle(.primary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            }.frame(minHeight: 32, alignment: .leading)
         }
-        .buttonStyle(.plain).accessibilityLabel(title + "，选择日期")
+        .buttonStyle(.plain).help("选择日期").accessibilityLabel(title + "，选择日期")
         .accessibilityIdentifier("chooseCalendarDate")
         .popover(isPresented: $showingPicker) {
             VStack(spacing: 8) {
                 CompactDateCalendar(selection: Binding(get: { day }, set: {
                     day = $0; showingPicker = false
-                }), accessibilityIdentifier: "calendarDateCalendar", allowsDay: {
-                    // Both calendar views project complete months, including surrounding weeks.
-                    let month = String($0.rawValue.prefix(7))
-                    return month > "0001-01" && month < "9999-12"
-                })
+                }), accessibilityIdentifier: "calendarDateCalendar", allowsDay: { $0.supportsCalendarGrid })
                 Divider()
                 HStack {
                     Button("今天") {
@@ -56,11 +60,12 @@ struct MacCalendarNavigation: View {
                 arrow(1, label: isWeek ? "下一周" : "下个月", identifier: isWeek ? "nextWeek" : "nextMonth")
             }
             .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
-            if selectedDay != today {
-                Button("回到今天") { selectedDay = today }
-                    .help("回到今天的日期")
-                    .accessibilityIdentifier(isWeek ? "todayWeek" : "todayMonth")
-            }
+            Button("今天") { selectedDay = today }
+                .padding(.horizontal, 4)
+                .disabled(selectedDay == today)
+                .help("回到今天的日期")
+                .accessibilityLabel("回到今天")
+                .accessibilityIdentifier(isWeek ? "todayWeek" : "todayMonth")
         }
         .buttonStyle(.borderless)
         .fixedSize()

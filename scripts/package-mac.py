@@ -3,7 +3,6 @@
 import argparse
 import base64
 import datetime
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,7 @@ import subprocess
 import sys
 import zipfile
 
+from build_inputs import current_model, sha256, source_hashes
 from sparkle import distribution
 
 
@@ -44,28 +44,12 @@ manifest_path, sums_path = asset_dir / "release-manifest.json", asset_dir / "SHA
 evidence = workspace / "report.json"
 
 
-def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def source_hashes():
-    sources = {}
-    for path in sorted(ROOT.rglob("*")):
-        relative = path.relative_to(ROOT)
-        workflow = relative.parts[:2] == (".github", "workflows") and path.suffix in (".yml", ".yaml")
-        if (not workflow and any(part.startswith(".") or part == "xcuserdata" for part in relative.parts)) or not path.is_file():
-            continue
-        if (workflow or relative == Path("LICENSE") or relative.parent == Path("scripts") and path.suffix == ".py" or
-                path.suffix in (".swift", ".m", ".pbxproj", ".xcconfig", ".plist", ".entitlements", ".xcscheme") or
-                path.name == "contents" or any(part.endswith(".xcassets") for part in relative.parts)):
-            sources[str(relative)] = sha256(path)
-    return sources
-
-
-source_before = source_hashes()
+source_before = source_hashes(ROOT)
+model_name = current_model(ROOT)
 report = {
     "timestamp": stamp,
     "kind": "package-mac",
+    "model": model_name,
     "configuration": "MacDistribution",
     "status": "failed",
     "sourceSHA256": source_before,
@@ -217,7 +201,10 @@ try:
                 data.get("LetsDoWidgetIdentifier") == widget_info["CFBundleIdentifier"] and
                 data.get("LetsDoURLScheme") == "letsdo", "Distribution storage and URL identities must match in both bundles.")
         resources = bundle / "Contents" / "Resources"
-        require((resources / "Model.momd").is_dir(), "A bundle is missing its versioned Core Data model.")
+        models = resources / "Model.momd"
+        metadata_name = plistlib.loads((models / "VersionInfo.plist").read_bytes()).get("NSManagedObjectModel_CurrentVersionName")
+        require(metadata_name == model_name and (models / f"{model_name}.mom").is_file(),
+                "The app and Widget must both ship the selected Core Data model.")
         metadata = json.loads((resources / "Metadata.appintents" / "extract.actionsdata").read_bytes())
         require("SetTaskCompletedIntent" in metadata.get("actions", {}), "A bundle is missing its completion Intent metadata.")
     require(not list(app.rglob("*.provisionprofile")) and not list(app.rglob("*.mobileprovision")), "Unexpected provisioning profile in the distribution package.")
@@ -298,7 +285,7 @@ try:
     commit = commit_result.stdout.strip() if commit_result.returncode == 0 else None
     dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
     manifest = {
-        "schemaVersion": 1, "version": version, "build": info["CFBundleVersion"], "sourceCommit": commit,
+        "schemaVersion": 1, "model": model_name, "version": version, "build": info["CFBundleVersion"], "sourceCommit": commit,
         "sourceIsClean": dirty.returncode == 0 and not dirty.stdout.strip(), "sourceSHA256": source_before,
         "configuration": "MacDistribution", "architectures": report["architectureSlices"],
         "signatureType": "ad-hoc", "notarized": False, "cloudEnabled": False, "widgetIncluded": True,
@@ -310,7 +297,7 @@ try:
         "runtimeAcceptance": "Build and package checks only; GUI and opening on another Mac require separate testing.",
         "artifacts": [{"name": path.name, "sha256": sha256(path), "bytes": path.stat().st_size} for path in (output, archive)],
     }
-    require(source_before == source_hashes(), "Sources changed during packaging.")
+    require(source_before == source_hashes(ROOT), "Sources changed during packaging.")
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     sums_path.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in (output, archive, manifest_path)))
     report["status"] = "passed"
@@ -340,7 +327,7 @@ finally:
             report["status"] = "failed"
             report["error"] = str(error)
             exit_code = 1
-    source_after = source_hashes()
+    source_after = source_hashes(ROOT)
     changed = sorted(path for path in set(source_before) | set(source_after)
                      if source_before.get(path) != source_after.get(path))
     report["sourceChangedDuringCheck"] = changed

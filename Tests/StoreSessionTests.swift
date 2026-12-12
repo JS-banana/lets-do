@@ -1,4 +1,5 @@
 import Foundation
+import CoreData
 import XCTest
 @testable import LetsDo
 
@@ -41,10 +42,12 @@ final class StoreSessionTests: XCTestCase {
         }
     }
 
-    func testDistributionRunNameRejectsAmbiguousArgumentsAndKeepsColdLaunchSelection() throws {
-        XCTAssertNil(try StoreSession.distributionRunName(arguments: ["app"]))
+    func testBothBuildsRejectAmbiguousRunNamesAndKeepColdLaunchSelection() throws {
+        XCTAssertNil(try StoreSession.runName(arguments: ["app"]))
+        XCTAssertEqual(try StoreSession.local(arguments: ["app"]).namespace, "local-manual")
         for valid in ["a", "capture-01", String(repeating: "a", count: 70)] {
-            XCTAssertEqual(try StoreSession.distributionRunName(arguments: ["app", "-LetsDoRun", valid]), valid)
+            XCTAssertEqual(try StoreSession.runName(arguments: ["app", "-LetsDoRun", valid]), valid)
+            XCTAssertEqual(try StoreSession.local(arguments: ["app", "-LetsDoRun", valid]).namespace, "local-\(valid)")
         }
         for invalid in [
             ["app", "-LetsDoRun"], ["app", "-LetsDoRun", ""], ["app", "-LetsDoRun", "../manual"],
@@ -55,10 +58,11 @@ final class StoreSessionTests: XCTestCase {
             ["app", "-LetsDoRun", "one\n"], ["app", "-LetsDoRun", "manual"],
             ["app", "-LetsDoRun", "MANUAL"], ["app", "-LetsDoRun", "mAnUaL"]
         ] {
-            XCTAssertThrowsError(try StoreSession.distributionRunName(arguments: invalid))
+            XCTAssertThrowsError(try StoreSession.runName(arguments: invalid))
+            XCTAssertThrowsError(try StoreSession.local(arguments: invalid))
         }
         let previous = StoreSession(modelVersion: StoreSession.modelVersion, namespace: "dist-capture-01", ready: true)
-        XCTAssertEqual(try StoreSession.distributionNamespace(run: StoreSession.distributionRunName(arguments: ["app"]), previous: previous), previous.namespace)
+        XCTAssertEqual(try StoreSession.distributionNamespace(run: StoreSession.runName(arguments: ["app"]), previous: previous), previous.namespace)
     }
 
     func testPublishedDistributionNamesRejectReservedVariantsAndMalformedRuns() throws {
@@ -105,6 +109,43 @@ final class StoreSessionTests: XCTestCase {
         }
         XCTAssertTrue(try fm.contentsOfDirectory(atPath: existing.path).isEmpty)
         XCTAssertFalse(fm.fileExists(atPath: support.appendingPathComponent("absent").path))
+    }
+
+    @MainActor
+    func testStartupPublishesOnlyAfterValidatingTheSameBlockedLibrary() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let blocked = StoreSession(modelVersion: StoreSession.modelVersion, namespace: "dist-check", ready: false)
+        let ready = StoreSession(modelVersion: StoreSession.modelVersion, namespace: blocked.namespace, ready: true)
+        let other = StoreSession(modelVersion: StoreSession.modelVersion, namespace: "dist-other", ready: false)
+        let directory = base.appendingPathComponent(blocked.namespace)
+        let gate = base.appendingPathComponent("session.json")
+        let id = UUID()
+        let seed = try TaskStore(directory: directory)
+        try seed.createTask(id: id, title: "待升级")
+        try seed.close()
+        try JSONEncoder().encode(other).write(to: gate, options: .atomic)
+        let store = try TaskStore(directory: directory, session: ready)
+        defer { try? store.close() }
+        XCTAssertThrowsError(try store.startMainSession())
+        XCTAssertEqual(try StoreSession.readPublished(at: base), other)
+        try JSONEncoder().encode(blocked).write(to: gate, options: .atomic)
+        XCTAssertThrowsError(try store.readableSnapshots())
+        XCTAssertEqual(try store.startMainSession().tasks.map(\.id), [id])
+        XCTAssertEqual(try StoreSession.readPublished(at: base), ready)
+
+        let context = try XCTUnwrap(store.container?.viewContext)
+        let item = try XCTUnwrap(context.fetch(NSFetchRequest<NSManagedObject>(entityName: "TaskItem")).first)
+        item.setValue("{}", forKey: "scheduleJSON")
+        try context.save()
+        try JSONEncoder().encode(blocked).write(to: gate, options: .atomic)
+        XCTAssertThrowsError(try store.startMainSession())
+        XCTAssertEqual(try StoreSession.readPublished(at: base), blocked)
+        XCTAssertThrowsError(try store.createTask(id: UUID(), title: "禁止写入"))
+        let widget = try TaskStore(directory: directory, isExtension: true, session: ready)
+        defer { try? widget.close() }
+        XCTAssertThrowsError(try widget.startMainSession())
+        XCTAssertThrowsError(try widget.snapshots())
     }
 
     @MainActor

@@ -13,8 +13,12 @@ struct QuickCaptureView: View {
     }
 
     var body: some View {
-        CaptureSheet(content: $draft.content, plan: $draft.plan, draftStatus: draft.status, loaded: model.loaded,
-                     cancel: { dismissWindow(id: "capture") }, save: {
+        CaptureSheet(draft: draft, loaded: model.loaded, close: {
+            TaskWritingEditor.finishEditing()
+            guard draft.persist() else { return false }
+            dismissWindow(id: "capture")
+            return true
+        }, save: {
             if draft.save(using: model) { dismissWindow(id: "capture") }
         })
         .onAppear { draft.mainWindowID = nil }
@@ -37,73 +41,57 @@ struct QuickCaptureView: View {
 }
 
 struct CaptureSheet: View {
-    @Binding var content: TaskWriting
-    @Binding var plan: ScheduleForm
-    let draftStatus: String
+    @ObservedObject var draft: CaptureDraft
     let loaded: Bool
-    let cancel: () -> Void
+    let close: () -> Bool
     let save: () -> Void
     var embedded = false
-    var outsideDismiss: (() -> Bool)? = nil
     @Environment(\.colorScheme) private var colorScheme
     @State private var showingDate = false
+    @StateObject private var editor = TaskWritingEditorController()
+
+    private var error: String? {
+        draft.plan.error ?? draft.errorMessage
+    }
+
+    private var dateControl: TaskEditorDate {
+        let ignore: (() -> Void)? = draft.dateFromTitle ? { draft.ignoreTitleDate() } : nil
+        return TaskEditorDate(schedule: draft.plan.schedule, presented: $showingDate,
+                              identifier: "captureDate", ignoreSuggestion: ignore) { schedule in
+            draft.plan = ScheduleForm(schedule: schedule)
+            return true
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("添加任务").font(.headline)
-                Spacer()
-                Button { TaskWritingEditor.finishEditing(); cancel() } label: { Image(systemName: "xmark") }
-                    .frame(width: 28, height: 28)
-                    .buttonStyle(.borderless).foregroundStyle(.secondary).help("收起并保留草稿")
-                    .accessibilityLabel("收起并保留草稿")
-                    .keyboardShortcut(outsideDismiss == nil ? .cancelAction : nil)
-            }.padding(.horizontal, 20).padding(.vertical, 16)
-            WorkspaceScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    TaskWritingEditor(content: $content, autofocus: true, editable: loaded, minimumHeight: 100,
-                                      placeholder: "任务标题")
-                    Divider()
-                    Button { TaskWritingEditor.finishEditing(); showingDate = true } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "calendar").font(.system(size: 16)).frame(width: 24)
-                            Text(AppStyle.scheduleLabel(plan.schedule)).foregroundStyle(plan.schedule == .none ? Color.secondary : .primary)
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
-                        }.foregroundStyle(.secondary).frame(minHeight: 40)
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(!loaded).accessibilityIdentifier("captureDate")
-                        .popover(isPresented: $showingDate) {
-                            TaskDatePopover(schedule: plan.schedule, apply: {
-                                plan = ScheduleForm(schedule: $0); return true
-                            }, close: { showingDate = false })
-                        }
-                    if let error = plan.error { Text(error).font(.caption).foregroundStyle(.red) }
-                    if !draftStatus.isEmpty {
-                        Text(draftStatus).font(.caption).foregroundStyle(draftStatus.contains("失败") || draftStatus.contains("未能") ? Color.red : Color.secondary)
+            TaskEditorHeader(closeLabel: "收起并保留草稿", closeID: "closeCapture", close: { _ = close() }) {
+                dateControl.disabled(!loaded)
+                Spacer(minLength: 0)
+                TaskBookmarkButton(bookmarked: $draft.bookmarked).disabled(!loaded)
+                TaskEditorMenu {
+                    Section("插入模板") {
+                        TemplateChoices(editor: editor)
                     }
-                }.padding(.horizontal, 20).padding(.bottom, 24)
+                }
+                .disabled(!loaded)
             }
-            Divider().padding(.horizontal, 20)
-            HStack {
-                Text("换行添加备注").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("添加任务", action: save).font(.body.weight(.semibold))
-                    .buttonStyle(.borderedProminent).tint(AppStyle.accent)
-                    .disabled(!loaded || content.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || plan.error != nil)
-                    .accessibilityIdentifier("captureSave").keyboardShortcut(.return, modifiers: .command)
-            }.padding(20)
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.red).padding(.horizontal, 20).padding(.top, 10)
+            } else if draft.content.hasText && !draft.content.hasTitle {
+                Text("补上第一行的标题后即可添加").font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.top, 10)
+            }
+            TaskWritingEditor(content: $draft.content, autofocus: true, editable: loaded,
+                              datePresented: showingDate, controller: editor, create: save,
+                              canCreate: loaded && draft.content.hasTitle && draft.plan.error == nil)
         }
-        .background(embedded ? Color.clear : AppStyle.canvas(colorScheme))
+        .background(AppStyle.surface(colorScheme))
         .tint(AppStyle.accentText(colorScheme))
         .environment(\.locale, Locale(identifier: "zh_CN"))
-        .background {
-            if let outsideDismiss {
-                InspectorDismissal(enabled: !showingDate, dismiss: outsideDismiss)
-            }
-        }
-        .frame(minWidth: embedded ? 0 : 380, maxWidth: embedded ? .infinity : 420,
-               minHeight: embedded ? 0 : 380, maxHeight: embedded ? .infinity : 480)
+        .background(InspectorDismissal(enabled: !showingDate, dismiss: close))
+        .frame(minWidth: embedded ? 0 : 380, maxWidth: embedded ? .infinity : 520,
+               minHeight: embedded ? 0 : 320, maxHeight: embedded ? nil : 600)
     }
 }
 
@@ -126,7 +114,8 @@ final class GlobalCaptureHotKey: ObservableObject {
     static let shortcut = "⌃⌥N"
 
     @Published private(set) var failure: String?
-    @Published private(set) var enabled = UserDefaults.standard.object(forKey: GlobalCaptureHotKey.enabledKey) as? Bool ?? true
+    @Published private(set) var enabled = UserDefaults.standard.object(forKey: GlobalCaptureHotKey.enabledKey) == nil
+        || UserDefaults.standard.bool(forKey: GlobalCaptureHotKey.enabledKey)
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var action: (() -> Void)?

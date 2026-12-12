@@ -4,6 +4,11 @@ import SwiftUI
 @main
 struct TodoApp: App {
     @StateObject private var model = AppModel()
+    @State private var settingsPage = SettingsView.Page.appearance
+    @AppStorage(AppAppearance.preference) private var appearance = AppAppearance.system
+    @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.Family.system
+    @AppStorage(TaskTypeface.scopePreference) private var fontScope = TaskTypeface.Scope.titles
+    private var taskTypeface: TaskTypeface { TaskTypeface(family: fontFamily, scope: fontScope) }
     #if MAC_DISTRIBUTION
     @StateObject private var updates = MacUpdates()
     #endif
@@ -13,6 +18,8 @@ struct TodoApp: App {
     var body: some Scene {
         WindowGroup("Let’s Do", id: "main") {
             MainView(model: model)
+                .environment(\.taskTypeface, taskTypeface)
+                .preferredColorScheme(appearance.scheme)
                 .task {
                     // Hosted tests open their own temporary TaskStore instances.
                     guard !isUnitTestHost else { return }
@@ -29,7 +36,7 @@ struct TodoApp: App {
         .defaultSize(width: 1160, height: 800)
         .handlesExternalEvents(matching: ["\(AppDestination.scheme)://task", "\(AppDestination.scheme)://calendar", "\(AppDestination.scheme)://open"])
         .commands {
-            TaskCommands(model: model)
+            TaskCommands(model: model, settingsPage: $settingsPage)
             #if MAC_DISTRIBUTION
             CommandGroup(after: .appInfo) {
                 if updates.available {
@@ -49,12 +56,23 @@ struct TodoApp: App {
         }
         WindowGroup("添加任务", id: "capture", for: String.self) { _ in
             // A restored capture scene has its own automatic startup task.
-            if !isUnitTestHost { QuickCaptureView(model: model) }
+            if !isUnitTestHost {
+                QuickCaptureView(model: model)
+                    .environment(\.taskTypeface, taskTypeface)
+                    .preferredColorScheme(appearance.scheme)
+            }
         } defaultValue: { "capture" }
         .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 440, height: 340)
         .windowResizability(.contentSize)
         .commandsRemoved()
         .handlesExternalEvents(matching: ["\(AppDestination.scheme)://capture"])
+
+        Settings {
+            SettingsView(model: model, page: $settingsPage)
+                .environment(\.locale, Locale(identifier: "zh_CN"))
+                .preferredColorScheme(appearance.scheme)
+        }
     }
 }
 
@@ -71,10 +89,18 @@ extension FocusedValues {
 
 private struct TaskCommands: Commands {
     let model: AppModel
+    @Binding var settingsPage: SettingsView.Page
     @FocusedValue(\.newTask) private var newTask
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("关于 Let’s Do") {
+                settingsPage = .about
+                openSettings()
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button("新建任务") { newTask?() }
                 .keyboardShortcut("n", modifiers: .command)

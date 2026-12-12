@@ -322,6 +322,34 @@ def bind_draft_tag(endpoint, draft, tag):
     return bound
 
 
+def changelog_entry(text, tag):
+    """Only include the exact version, never the next draft or an adjacent patch."""
+    sections = re.split(r"^##[ \t]+(.+?)\s*$", text, flags=re.MULTILINE)
+    matches = [body.strip() for title, body in zip(sections[1::2], sections[2::2]) if title == tag[1:]]
+    require(len(matches) <= 1, f"Duplicate entry in CHANGELOG.md for {tag}.")
+    return matches[0] if matches else ""
+
+
+def release_notes(repo, version, commit):
+    # prepare runs on trusted main, which can be ahead of the candidate.
+    changelog = run("read-changelog", ["git", "show", f"{commit}:CHANGELOG.md"], allowed_failure=True)
+    entry = changelog_entry(changelog.stdout, version.tag) if changelog.returncode == 0 else ""
+    root = f"https://github.com/{repo}/blob/{commit}"
+    notes = [entry] if entry else []
+    notes += [
+        "### 安装与更新 · Install or update",
+        "macOS 14+ · Apple silicon & Intel",
+        "在应用菜单点「检查更新…」，或下载 DMG，将 Let’s Do 拖到「应用程序」。ZIP 内为同一应用。"
+        f"首次打开受阻时请参考[安装指南]({root}/docs/USAGE.md#安装与首次打开)。",
+        "Use Check for Updates in the app menu or drag Let’s Do from the DMG into Applications. "
+        "The ZIP contains the same app. This ad hoc signed preview is not notarized. "
+        "macOS may require approval in System Settings → Privacy & Security.",
+        f"Build `{version.build_number}` · [Source](https://github.com/{repo}/commit/{commit}) · "
+        "Verify downloads with `SHA256SUMS`.",
+    ]
+    return "\n\n".join(notes) + "\n"
+
+
 def prepare(version, commit, asset_dir):
     tag = version.tag
     repo = repository()
@@ -352,20 +380,13 @@ def prepare(version, commit, asset_dir):
         require(current == version, "The candidate version changed. Rerun all jobs to resolve it again.")
         object_sha = create_candidate_tag(repo, version, commit)
     endpoint = f"repos/{repo}/releases"
-    notes = logs / "release-notes.md"
-    notes.write_text(f"Mac app preview with native Today, Week and Month Widgets (Intel and Apple silicon).\n\n"
-                     f"Download the DMG, open it, and drag Let's Do into Applications. The ZIP contains the same app. "
-                     f"Open the app once, then add its Widgets from macOS Edit Widgets.\n\n"
-                     f"This certificate-free preview has an ad hoc integrity signature and is not notarized. "
-                     f"macOS may require approval under System Settings → Privacy & Security. "
-                     f"This download uses local storage; iCloud is not enabled.\n\n"
-                     f"Source commit: `{commit}`. Verify downloads with `SHA256SUMS`.\n")
+    notes = release_notes(repo, version, commit)
     release_id = None
     complete = False
     try:
         payload = logs / "draft.json"
         payload.write_text(json.dumps({"tag_name": tag,
-            "name": f"Let's Do {tag} (preview)", "body": notes.read_text(),
+            "name": f"Let's Do {tag} (preview)", "body": notes,
             "draft": True, "prerelease": True, "make_latest": "false"}))
         created = json.loads(run("create-draft", ["gh", "api", "--method", "POST", endpoint,
                                                 "--input", str(payload)]).stdout)
