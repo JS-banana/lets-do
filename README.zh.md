@@ -16,7 +16,7 @@
   <img src="docs/images/readme/writing.png" alt="清单和任务详情并排显示，右侧是骑行短片的开场构思和补拍清单">
 </picture>
 
-<p align="center"><sub><a href="docs/images/readme/writing.png">浅色 · 今天</a>　/　<a href="docs/images/readme/bookmarks.png">深色 · 备选</a>　·　Mac 实拍，使用示例任务和本机安装的小赖字体</sub></p>
+<p align="center"><sub><a href="docs/images/readme/writing.png">浅色 · 今天</a>　/　<a href="docs/images/readme/bookmarks.png">深色 · 备选</a>　·　Mac 实拍，使用示例任务和内置手写体</sub></p>
 
 ## 想到多少，先写多少
 
@@ -32,7 +32,7 @@ Let’s Do 运行时，在任意应用按 `⌃⌥N`。第一行写标题，回�
 
 - **在桌面**，用今天、本周或月历小组件查看安排，直接勾选完成。
 - **在手机上**，通过 [Apple 提醒事项](docs/USAGE.md#与手机上的提醒事项配合)在选定清单里新建和完成任务。Let’s Do 在 Mac 上运行时同步。
-- **在这台 Mac 上**，可以使用系统字体，或为标题、正文和导航选择[小赖字体](docs/USAGE.md#外观和字体)。任务库保存在本机，支持导出 JSON 备份。
+- **在这台 Mac 上**，可为标题、正文和导航开启[手写体](docs/USAGE.md#外观和字体)。中英文自动搭配，离线也能用。任务库保存在本机，支持导出 JSON 备份。
 
 ## 安装和升级
 
@@ -40,4 +40,4 @@ Let’s Do 运行时，在任意应用按 `⌃⌥N`。第一行写标题，回�
 
 **从 0.4.x 升级时**，建议先保存草稿并[导出 JSON 备份](docs/USAGE.md#备份与恢复)。0.5 首次启动会升级原任务库，升级后旧版无法再打开该库。
 
-[应用内更新](docs/USAGE.md#更新与反馈) · [反馈问题](https://github.com/JS-banana/lets-do/issues) · [参与开发](docs/DEVELOPMENT.md) · [许可证](LICENSE)
+[应用内更新](docs/USAGE.md#更新与反馈) · [反馈问题](https://github.com/JS-banana/lets-do/issues) · [参与开发](docs/DEVELOPMENT.md) · [代码许可](LICENSE) · [字体许可](docs/DEVELOPMENT.md#内置字体)
