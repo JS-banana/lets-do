@@ -4,7 +4,13 @@
 
 Mac 下载包使用 `MacDistribution`，为 macOS 14 及以上的 Apple 芯片和 Intel Mac 构建。主应用与 Widget 分别采用 ad hoc 完整性签名。分发身份及容器权限见 [Mac 分发说明](MAC-DISTRIBUTION.md)，用户安装步骤见[使用指南](USAGE.md#安装与首次打开)。
 
-推送到 `main`、向 `main` 提 PR 或手动触发时，CI 在 GitHub 托管的 macOS 15 runner 上使用 Xcode 26.3，运行 Local XCTest，打包并校验 MacDistribution 通用包，测试更新清单。CI 只有代码读取权限，同一分支的新运行可取消旧运行，摘要 artifact 保留七天。[CI 工作流](../.github/workflows/ci.yml) · [检查与构建](DEVELOPMENT.md#检查与构建)
+推送到 `main`、向 `main` 提 PR 或手动触发时，CI 在 Linux 核对发布元数据、模型和两份 README 的本地资源。在 GitHub 托管的 macOS 15 runner 上使用 Xcode 26.3 运行 Local XCTest，打包并校验 MacDistribution 通用包，实测 ZIP 启动并用临时密钥测试更新清单。CI 只有代码读取权限，同一分支的新运行可取消旧运行，摘要 artifact 保留七天。[CI 工作流](../.github/workflows/ci.yml) · [检查与构建](DEVELOPMENT.md#检查与构建)
+
+## 更新记录
+
+[CHANGELOG.md](../CHANGELOG.md) 按版本倒序，二级标题使用 `## X.Y.Z`。按用户可见的变化编写，先写升级前需要做的事，再介绍操作和修复。版本号、构建号策略见下节。
+
+生成新草稿时，发布器只从候选源码提交读取相应版本的段落，再补安装、构建号和源码链接。没有对应段落时只生成通用说明。验收后在草稿中补充实测结论。重跑会保留已编辑的草稿。应用「关于 → 版本记录」指向 GitHub Releases，用户从那里查看已发布的版本及下载文件。
 
 ## 生成候选草稿
 
@@ -20,7 +26,9 @@ Release preview 自动生成待验收的草稿，公开发行由维护者在验�
 
 流程核对版本、标签与 `main` 祖先关系，锁定源码提交，运行 XCTest，再构建通用安装包。打包器保留 Widget，由内到外分别签名，并严格核对主应用／Widget 的身份、版本、URL、模型与 Intent 元数据、双架构以及签名权限，同时检查包内没有调试动态库。
 
-候选草稿必须恰好包含四份资产：
+[启动检查](../scripts/check_mac_launch.py)在临时 Mac 上解压已生成的 ZIP，核对散列与签名，冷启动后再用同一隔离名重开。两次都须有该进程的开库记录和对应模型的就绪会话。摘要包含系统、架构、ZIP 和 manifest 散列。脚本拒绝在本机、非托管 runner 或已有分发库的账户上运行。该检查不覆盖桌面交互、授权和覆盖安装。
+
+候选草稿只包含以下四份资产。
 
 - `lets-do-<版本>-macos-universal.dmg`
 - `lets-do-<版本>-macos-universal.zip`
@@ -65,7 +73,7 @@ Git 历史重写前生成的候选保留原始 manifest 和源码提交。验收
 
 ## Mac 应用内更新
 
-带更新助手的候选仍交付同一组四份资产。安装过该版本的用户可从应用菜单检查更新，或开启定期检查。从 v0.3.x 升到 0.4.x 时应用身份和任务库路径都会变化，旧版无法自动更新。首个公开的 0.4.x 须在发行说明中手动补充：先在旧版导出 JSON 备份，退出旧版并移除旧小组件和旧应用，再手动安装 DMG、恢复备份、重新授权提醒事项并添加小组件。
+带更新助手的候选仍交付同一组四份资产。安装过该版本的用户可从应用菜单检查更新，或开启定期检查。从 0.4.x 升级到 0.5.x 会迁移任务库，须在发行说明中提醒先保存草稿、导出备份，以及升级后旧版无法再打开原库。0.3.x 使用不同应用身份与存储路径，仍需先导出 JSON 备份，退出旧版并移除旧小组件和旧应用，再手动安装 DMG、恢复备份、重新授权提醒事项并添加小组件。
 
 **首次配置。** 在维护者 Mac 上运行以下命令，Sparkle 将该项目的 Ed25519 私钥保存在登录钥匙串。在 GitHub 仓库 Settings → Secrets and variables → Actions 中，将公钥设为变量 `SPARKLE_PUBLIC_ED_KEY`，将同一密钥的私钥设为 secret `SPARKLE_PRIVATE_ED_KEY`。密钥属于项目，长期备份，私钥不要放入源码、PR 或日志。公钥在合入后生成首份候选前配置，私钥在发布为 Latest 前配置。生成与导出选项见 [Sparkle 文档](https://sparkle-project.org/documentation/)。
 

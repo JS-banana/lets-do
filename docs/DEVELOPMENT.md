@@ -21,9 +21,9 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 
 ## 隔离运行
 
-手工运行 Local 时使用 `local-manual`，实际路径可在「设置 → 存储详情」查看。自动运行或迁移试验一律使用新的隔离库。例如在 scheme 启动参数中填写 `-LetsDoRun example-01`，下轮换一个名称。名称以 ASCII 字母或数字开头，最多 70 个字母、数字或连字符，避开 `manual` 的所有大小写写法。
+手工运行 Local 时使用 `local-manual`，实际路径可在「设置 → 数据 → 存储详情」查看。自动运行或迁移试验一律使用新的隔离库。例如在 scheme 启动参数中填写 `-LetsDoRun example-01`，下轮换一个名称。名称以 ASCII 字母或数字开头，最多 70 个字母、数字或连字符，避开 `manual` 的所有大小写写法。
 
-分发配置将显式名称映射为 `dist-<名称>`。缺值、重复参数、非法或保留名称均拒绝启动。无参数冷启会沿用已核验的分发会话，只有没有记录时才使用 `dist-manual`。保存的会话只接受这个手工库名称的精确拼写。
+两个配置共用参数校验。缺值、重复参数、非法或保留名称均拒绝启动。Local 将显式名称映射为 `local-<名称>`，分发版使用 `dist-<名称>`。分发版无参数冷启会沿用已核验的会话，只有没有记录时才使用 `dist-manual`。保存的会话只接受这个手工库名称的精确拼写。
 
 隔离名只区分任务库。同身份的分发应用会切换系统 Widget 的当前会话，无参数重启仍会沿用它；系统提醒事项与 TCC 授权也按系统身份生效。日常应用或 Widget 正在使用时，在独立 macOS 测试用户中验收同一候选，使用合成任务和测试清单。
 
@@ -36,6 +36,8 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 | `python3 scripts/check.py unit` | Mac Local XCTest |
 | `python3 scripts/check.py build` | 本机架构的 Mac Local 编译 |
 | `python3 scripts/check.py distribution-build` | MacDistribution 主应用与 Widget 的无签名通用编译 |
+| `python3 scripts/test_release.py` | 核对版本、更新记录、模型与中英文 README 的本地资源 |
+| `python3 scripts/test_mac_update_feed.py` | 用临时密钥校验更新签名、历史候选与重复发布 |
 
 分发编译和打包结束时会注销本次构建路径的临时系统登记。最终签名包的构建和校验见[发布说明](RELEASING.md#本机打包与留证)。远端检查见 [GitHub Actions](https://github.com/JS-banana/lets-do/actions)。
 
@@ -44,34 +46,38 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 | 路径 | 职责 |
 |---|---|
 | `App/TodoApp.swift`、`App/AppModel.swift` | 应用启动、会话绑定和任务操作 |
-| `App/MainView.swift`、`App/WeekView.swift`、`App/MonthView.swift` | 主窗口、导航和日历 |
-| `App/TaskDetailView.swift`、`App/QuickCaptureView.swift` | 任务详情、完整新增与独立快速记录窗口 |
-| `App/SettingsView.swift` | 存储与快捷键设置、备份面板和小组件预览入口 |
-| `App/MacReminders*.swift` | 系统提醒事项读写、关联与操作界面 |
+| `App/MainView.swift`、`App/TaskSidebar.swift` | 主窗口、分栏与导航 |
+| `App/WeekView.swift`、`App/WeekLayout.swift`、`App/MonthView.swift` | 周历的单日列与跨日条、拖放和月历 |
+| `App/TaskDetailView.swift`、`App/TaskEditSession.swift` | 已有任务详情、跨窗口编辑、历史恢复与提交 |
+| `App/CaptureDraft.swift`、`App/QuickCaptureView.swift` | 主窗口与快速记录共用的新建草稿、标题日期识别 |
+| `App/TaskWritingText.swift`、`App/TaskWritingEditor.swift`、`App/TaskEditorControls.swift` | 文本与选区规则、原生编辑器、日期与操作控件 |
+| `App/TodoFilter.swift`、`App/BriefTemplate.swift` | 待办的备选筛选、正文搜索与独立说明模板 |
+| `App/SettingsView.swift`、`App/AppearanceSettings.swift`、`App/AppAppearance.swift`、`App/AboutView.swift` | 设置、字体范围与预览、备份、版本信息 |
+| `App/MacReminderSource.swift`、`App/MacReminders.swift`、`App/MacRemindersView.swift` | EventKit 接口、同步与关联、操作界面 |
 | `App/MacUpdates.swift`、`MacUpdater/` | 主应用的检查更新入口、运行 Sparkle 的独立助手 |
 | `Shared/StoreSession.swift` | 配置、进程角色、路径、命名空间与共享会话 |
-| `Shared/TaskStore.swift` | Core Data 读写、锁、正文版本、草稿与历史消费 |
+| `Shared/TaskSnapshot.swift`、`Shared/TaskStore.swift` | 任务值、版本和备份格式、Core Data 读写、锁、草稿与历史消费 |
 | `Shared/Scheduling.swift`、`Shared/TodayTasks.swift` | 日期区间、今天和待办的分组规则 |
 | `Shared/TaskIntents.swift`、`Widgets/` | Widget 完成动作、WidgetKit 扩展入口 |
 | `Tests/`、`Config/`、`scripts/` | 工程检查用例、构建配置与权限、构建和发布脚本 |
 
 ## 数据规则
 
-- **任务提交。** TaskStore 是唯一可写的任务数据源，各入口共享它，不另建可写快照或多位置副本。按业务 UUID 幂等创建任务，标题和计划在同一事务提交，有初始正文时一并保存文字和格式。编辑只改涉及的字段，本机提交后才反馈成功。完成动作设置目标状态，连点不会反转；需要按请求去重的调用另用动作 UUID。
-- **正文版本。** 每次保存正文和格式都追加不可变版本，保留版本 UUID、父 ID 和所有分支。恢复旧文字也追加版本。只改标题时保留已有版本，逐字输入只写草稿。
+- **任务提交。** TaskStore 是唯一可写的任务数据源，各入口共享它，不另建可写快照或多位置副本。按业务 UUID 幂等创建任务，标题、计划和备选书签在同一事务提交，有初始正文时一并保存文字和格式。编辑只改涉及的字段，本机提交后才反馈成功。完成动作设置目标状态，连点不会反转；需要按请求去重的调用另用动作 UUID。
+- **正文版本。** 每次保存正文和格式都追加不可变版本，保留版本 UUID、父 ID 和所有分支。恢复旧文字也追加版本。只改标题时保留已有版本，逐字输入只写草稿。字体选择沿用本机偏好 `TaskTitleTypeface`，范围单独存入 `XiaolaiScope`，缺省为仅标题。字号和单字重字体的描边只在显示时应用，不写进正文版本。
 - **删除与重复。** 删除写入 tombstone，只能显式恢复。相同任务 UUID 的物理记录按 `recordKey` 稳定选主，显示一项，写入更新全部副本。任一副本的 tombstone 都生效。同名任务各自保留。正文按版本 UUID 归并，同一版本的文字、格式或父关系冲突时保留原记录并报错。物理清理需要单独的迁移设计和数据安全验证。
 - **计划。** 类型、起止和时区编码为一个 JSON 标量，读写都要校验。并发改期的结果须是一个完整有效的计划。日期采用半开区间，界面结束日包含当天。零点、跨周／年和夏令时使用共享日期规则。`week` 表示该周待安排，排到具体日期时更新原任务 UUID。新版本须能读取既有计划、草稿与备份，无法解码时保留原库。
-- **草稿。** 按任务库原子保存任务 ID、草稿 ID、基线父版本、文字、格式和捕获计划。重启时可恢复，捕获复用草稿的业务 UUID，正文保存以草稿 ID 幂等追加。事务成功后才清理草稿，清理失败保留文件并按 UUID 核对。外部更新保留正在输入的草稿；关闭详情前核实落盘，失败时保留编辑器和错误。切库后禁止旧详情写入新库。
+- **草稿。** 按任务库原子保存任务 ID、草稿 ID、基线父版本、文字、格式、捕获计划和书签选择。重启时可恢复，捕获复用草稿的业务 UUID，正文保存以草稿 ID 幂等追加。事务成功后才清理草稿，清理失败保留文件并按 UUID 核对。同一任务的多个详情窗口共享一份编辑会话。恢复历史版本时原位更新当前草稿，提交后才分配新 ID。标题最多 8 KB，正文最多 1 MB，转义后的整份草稿上限 8 MB。关闭详情前核实落盘，失败时保留编辑器和错误。切库后禁止旧详情写入新库。
 - **进程与模型。** 主应用负责建库和模型迁移，扩展只打开已核验的现有库并独立消费历史。保留共享会话、模型租约和写锁，绑定时间线与命名空间。旧时间线、缺库或模型不兼容时拒绝写入并提示打开主应用。模型版本随工程、导出和证据记录。模型、授权、启动或迁移检查失败时保留原库和草稿，不删库重建，不静默回落空库或默认库；无效的隔离参数同样拒绝，不落入手工库。
 - **读取异常。** 主应用与 Widget 按任务隔离显示。遇到字段缺失、正文版本冲突、父版本成环（包括跨任务的环）或计划无法解码时，略过受影响的任务并显示数量。正文缺任务 UUID 时按关系归属，无法归属时不计入任务。保留原记录。不可读任务对应的捕获草稿留在磁盘，不恢复到编辑器；指向该任务的待打开链接在任务可读后继续处理。会话或模型检查失败时整库拒绝访问，Widget 隐藏任务并提示打开应用。分发版启动时若只有不可读任务，也须阻断扩展。JSON 导出使用严格读取，遇异常即停止。提醒事项同步逐项跳过不可读任务，其余可读任务继续核对和回写。
-- **迁移与恢复。** 主应用从 Core Data V1 迁至 V2 时保留旧纯文本正文。从一致读取视图导出任务 JSON，不完整时拒绝导出。恢复验收使用空的隔离本地库，禁止覆盖已有任务或从扩展恢复。任务 JSON 保存业务任务和正文版本，不含物理记录身份、草稿或持久化历史。验证两个独立 TaskStore 访问同一隔离库、写锁争用失败无部分提交，以及扩展遇缺库或不兼容模型时保留文件。恢复操作见[使用指南](USAGE.md#备份与恢复)。
+- **迁移与恢复。** V3 的备选时间沿用 TaskItem 及旧备份的 `queuedForAIAt`，新建草稿的书签选择沿用 `captureForAI`。字段缺失时默认无书签，改用备选筛选无需再升级模型。主应用迁移 V1 和 V2 时保留纯文本及已有的正文格式和父版本。旧版应用不能使用升级后的库，升级前可先导出备份。从一致读取视图导出任务 JSON，不完整时拒绝导出。恢复验收使用空的隔离本地库，禁止覆盖已有任务或从扩展恢复。任务 JSON 保存业务任务、书签时间和正文版本，不含物理记录身份、草稿或持久化历史。验证两个独立 TaskStore 访问同一隔离库、写锁争用失败无部分提交，以及扩展遇缺库或不兼容模型时保留文件。恢复操作见[使用指南](USAGE.md#备份与恢复)。
 - **隐私。** 日志只记录动作与对象标识、进程、耗时和错误类别，省略标题、正文及账户原始标识。公开截图与导出使用合成隔离数据。工程不承诺端到端加密。
 
-共享写入、进程门禁和完成操作分别见 [TaskStore](../Shared/TaskStore.swift)、[StoreSession](../Shared/StoreSession.swift) 和 [TaskIntents](../Shared/TaskIntents.swift)。
+分发版在会话锁内完成历史消费与首次读取，通过后才向扩展发布就绪状态。共享写入、进程门禁和完成操作分别见 [TaskStore](../Shared/TaskStore.swift)、[StoreSession](../Shared/StoreSession.swift) 和 [TaskIntents](../Shared/TaskIntents.swift)。
 
 ## 留证与日志
 
-每次检查记录实际命令、退出状态、源码提交、逐文件和日志的 SHA256，以及包、系统、模型版本和隔离名称。源码在运行中变化时标记该次结果，重新运行后再作稳定版本验收。不同源码、配置或签名包分别记录。最终候选的资产身份和公开流程见[发布说明](RELEASING.md#验收同一份候选)。
+[构建输入清单](../scripts/build_inputs.py)供检查和打包共用，包含 `.xccurrentversion`、各版本模型、构建配置、脚本、工作流和更新记录。每次检查记录实际命令、退出状态、源码提交、逐文件和日志的 SHA256，以及包、系统、模型版本和隔离名称。源码在运行中变化时标记该次结果，重新运行后再作稳定版本验收。不同源码、配置或签名包分别记录。最终候选的资产身份和公开流程见[发布说明](RELEASING.md#验收同一份候选)。
 
 构建、XCTest、签名、原生 GUI、系统 Widget 和系统提醒事项互操作分别报告。原生 GUI 要有实际操作、截图和数据读回，未运行就标「未验证」。工程没有 XCUITest 目标。Widget 要观察实际宿主、交互与时间线，双架构编译只说明能构建这两种架构。
 
@@ -89,4 +95,4 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 | 系统与存储 | macOS 14 与 Intel 的真实运行、容器拒绝授权及恢复、扩展在主应用迁移时启动、物理断电耐久性均待验。大数据量下的延迟须另测。 |
 | 提醒事项 | 首次授权、撤销和 ad hoc 覆盖升级后的授权延续，以及系统清单变化到达主应用和 Widget 的时机，按[提醒事项验收步骤](MAC-REMINDERS.md#验收步骤)实测。 |
 
-此前隔离运行检查过抽屉与网格的位置、按日／周新建、跨入口草稿、日历工具栏和侧栏。旧构建也有中号周组件的桌面观察。每次换候选都重新记录实际覆盖；已公开包的运行结果见对应[发行说明](https://github.com/JS-banana/lets-do/releases)。
+更换候选时重新记录实际覆盖。已公开包的运行结果见对应[发行说明](https://github.com/JS-banana/lets-do/releases)。

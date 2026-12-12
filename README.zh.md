@@ -1,26 +1,43 @@
 <div align="center">
-  <img src="App/Assets.xcassets/AppIcon.appiconset/mac-128@2x.png" width="96" alt="Let’s Do 图标">
+  <img src="App/Assets.xcassets/AppIcon.appiconset/mac-128@2x.png" width="88" alt="Let’s Do 图标">
   <h1>Let’s Do</h1>
   <p><a href="README.md">English</a> · <strong>简体中文</strong></p>
-  <p>先记下来，再安排到某一天。</p>
+  <p>在 Mac 上随手记下想法，先放进这一周，再决定哪天做。</p>
   <p>
-    <a href="https://github.com/JS-banana/lets-do/releases/latest"><strong>下载 Mac 预览版</strong></a> ·
+    <a href="https://github.com/JS-banana/lets-do/releases/latest"><strong>下载 Mac 版</strong></a> ·
     <a href="docs/USAGE.md">使用指南</a> ·
-    <a href="https://github.com/JS-banana/lets-do/issues">反馈问题</a>
+    <a href="CHANGELOG.md">更新记录</a>
   </p>
-  <p><sub>macOS 14 及以上 · Apple 芯片与 Intel · 免费开源</sub></p>
+  <p><sub>macOS 14 及以上 · Apple 芯片与 Intel · 原生中文界面 · MIT 开源</sub></p>
 </div>
 
-Let’s Do 是一款原生 Mac 任务应用，用日历安排待办，也能借助 Apple「提醒事项」在手机上接着处理。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/bookmarks.png">
+  <img src="docs/images/readme/writing.png" alt="清单和任务详情并排显示，右侧是骑行短片的开场构思和补拍清单">
+</picture>
 
-![在 Let’s Do 中记录任务、选择日期，再到周历查看安排](docs/images/readme/capture-to-calendar.gif)
+<p align="center"><sub><a href="docs/images/readme/writing.png">浅色 · 今天</a>　/　<a href="docs/images/readme/bookmarks.png">深色 · 备选</a>　·　Mac 实拍，使用示例任务和本机安装的小赖字体</sub></p>
 
-<p align="center"><sub>真实界面，使用示例任务演示</sub></p>
+## 想到多少，先写多少
 
-- **随手记，按周安排。** Let’s Do 运行时，在其他应用里按 `⌃⌥N` 就能记个标题。日期还没想好就留在待办，也可以先选定一周，等有空时再安排到具体某天。
-- **从桌面处理今天的事。** 「今天」列出当天安排和此前没做完的事。桌面小组件可以看今天、本周或整月的安排，直接勾选完成。
-- **在手机上接着用。** 开启与提醒事项同步后，Mac 上的待办会出现在手机的提醒事项里。在手机上新建或勾选完成，也会回到 Let’s Do。[提醒事项用法](docs/USAGE.md#与手机上的提醒事项配合)
+Let’s Do 运行时，在任意应用按 `⌃⌥N`。第一行写标题，回车接着写。想剪一支短片，就把开场和要补拍的镜头列下来。想做一个产品，也可以从内置的需求模板写起。编辑已有任务时，收起详情就会保存。
 
----
+还没决定什么时候做，可以先加书签。下次有空就到 **待办 → 备选** 挑一件。只记得正文里的一句话，也能搜回来。
 
-[安装与首次打开](docs/USAGE.md#安装与首次打开) · [应用内更新](docs/USAGE.md#更新与反馈) · [参与开发](docs/DEVELOPMENT.md) · [MIT License](LICENSE)
+## 先看整个月，再安排这一周
+
+![十二月的月历，显示跨天拍摄、已完成任务和四项还没定到具体日期的周计划](docs/images/readme/month.png)
+
+打开日历先看当月。点「待安排」选一周，把任务拖到具体某天。「今天」也会列出之前没做完的事。勾选后任务行淡出，点工具栏的「撤销」可以找回来。
+
+- **在桌面**，用今天、本周或月历小组件查看安排，直接勾选完成。
+- **在手机上**，通过 [Apple 提醒事项](docs/USAGE.md#与手机上的提醒事项配合)在选定清单里新建和完成任务。Let’s Do 在 Mac 上运行时同步。
+- **在这台 Mac 上**，可以使用系统字体，或为标题、正文和导航选择[小赖字体](docs/USAGE.md#外观和字体)。任务库保存在本机，支持导出 JSON 备份。
+
+## 安装和升级
+
+打开 DMG，把 Let’s Do 拖进「应用程序」。当前预览版使用 ad hoc 签名，尚未经过 Apple 公证。若系统拦截首次启动，参见[首次打开步骤](docs/USAGE.md#安装与首次打开)。
+
+**从 0.4.x 升级时**，建议先保存草稿并[导出 JSON 备份](docs/USAGE.md#备份与恢复)。0.5 首次启动会升级原任务库，升级后旧版无法再打开该库。
+
+[应用内更新](docs/USAGE.md#更新与反馈) · [反馈问题](https://github.com/JS-banana/lets-do/issues) · [参与开发](docs/DEVELOPMENT.md) · [许可证](LICENSE)

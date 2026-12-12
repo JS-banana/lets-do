@@ -1,26 +1,43 @@
 <div align="center">
-  <img src="App/Assets.xcassets/AppIcon.appiconset/mac-128@2x.png" width="96" alt="Let’s Do app icon">
+  <img src="App/Assets.xcassets/AppIcon.appiconset/mac-128@2x.png" width="88" alt="Let’s Do app icon">
   <h1>Let’s Do</h1>
   <p><strong>English</strong> · <a href="README.zh.md">简体中文</a></p>
-  <p>Capture a task, then pick a day.</p>
+  <p>A native Mac task planner for ideas that don’t have a date yet.</p>
   <p>
-    <a href="https://github.com/JS-banana/lets-do/releases/latest"><strong>Download the Mac preview</strong></a> ·
-    <a href="docs/USAGE.md">User guide (Chinese)</a> ·
-    <a href="https://github.com/JS-banana/lets-do/issues">Report an issue</a>
+    <a href="https://github.com/JS-banana/lets-do/releases/latest"><strong>Download for Mac</strong></a> ·
+    <a href="docs/USAGE.md">User guide (中文)</a> ·
+    <a href="CHANGELOG.md">What’s new (中文)</a>
   </p>
-  <p><sub>macOS 14 or later · Apple silicon and Intel · Free and open source</sub></p>
+  <p><sub>macOS 14 or later · Apple silicon and Intel · Chinese interface · MIT license</sub></p>
 </div>
 
-Let’s Do is a native Mac task app. Plan your to-dos on a calendar and keep working through them on your phone with Apple Reminders.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/bookmarks.png">
+  <img src="docs/images/readme/writing.png" alt="A task list beside the opening scene and shot list for a cycling film">
+</picture>
 
-![Capturing a task, picking a date, and seeing it on the weekly calendar in Let’s Do](docs/images/readme/capture-to-calendar.gif)
+<p align="center"><sub><a href="docs/images/readme/writing.png">Today in light mode</a> · <a href="docs/images/readme/bookmarks.png">Bookmarks in dark mode</a> · Sample tasks with Xiaolai installed on this Mac</sub></p>
 
-<p align="center"><sub>The app in use with sample tasks</sub></p>
+## Capture the idea while it’s fresh
 
-- **Capture quickly and plan by week.** While Let’s Do is running, press `⌃⌥N` in any app to jot down a task. Leave it unscheduled or assign it to a week and pick a day later.
-- **Work through today’s tasks from your desktop.** Today shows what’s scheduled for today and what you haven’t finished from earlier days. Use desktop widgets to see today, this week, or the whole month and mark tasks complete.
-- **Pick up on your phone.** With Reminders sync enabled, your Mac to-dos appear in Reminders on your phone. Create or complete an item in the synced list on your phone and the change syncs back to Let’s Do. [Use Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合)
+Press `⌃⌥N` in any app while Let’s Do is running. Write the title, press Return, and keep writing. For a short film, that might be a shot list. For a product idea, start with the built-in brief. Close an existing task to save your edits.
 
----
+Bookmark an idea to find it under **待办 → 备选**. Search the title or a line in the note. You can give it a date later, or just pick a week.
 
-[Install and open for the first time](docs/USAGE.md#安装与首次打开) · [In-app updates](docs/USAGE.md#更新与反馈) · [Development guide (Chinese)](docs/DEVELOPMENT.md) · [MIT License](LICENSE)
+## Plan a week in the context of the month
+
+![December in the monthly calendar, showing multi-day projects, completed tasks and four tasks awaiting a day](docs/images/readme/month.png)
+
+The calendar opens on the current month. Choose a week from **待安排** and drag a task onto a day. Today keeps earlier unfinished tasks in view. When you check one off, you can undo it from the toolbar.
+
+- **On your desktop**, use Today, Week or Month widgets to see the plan and complete tasks.
+- **On your phone**, [connect Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合) to add and complete tasks in the selected list. Let’s Do syncs while it’s running on your Mac.
+- **On this Mac**, choose the system font or [use Xiaolai](docs/USAGE.md#外观和字体) for titles, notes and navigation. Your task library stays local. You can export it as JSON.
+
+## Get started
+
+Drag Let’s Do from the DMG to Applications. This ad hoc signed preview is not notarized. macOS may ask you to [approve the first launch](docs/USAGE.md#安装与首次打开).
+
+**Before upgrading from 0.4.x**, save open drafts and [export a JSON backup](docs/USAGE.md#备份与恢复) first. Version 0.5 upgrades your library when it opens. Older versions can’t reopen it.
+
+[Updates](docs/USAGE.md#更新与反馈) · [Report an issue](https://github.com/JS-banana/lets-do/issues) · [Development guide (中文)](docs/DEVELOPMENT.md) · [License](LICENSE)

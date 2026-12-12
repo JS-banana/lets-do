@@ -14,11 +14,13 @@ ad hoc 签名没有 Team ID，Hardened Runtime 默认的库校验会拒绝加载
 
 分发任务库位于 Widget 自身 Application Support 下的 `LetsDo/MacDistribution/<命名空间>/`。Widget 使用系统提供的目录，非沙盒主应用按固定 Widget 身份定位同一目录。任务库目录或其直接父目录为符号链接时拒绝开库。命名空间选择与测试用户设置见[隔离运行](DEVELOPMENT.md#隔离运行)。[StoreSession](../Shared/StoreSession.swift)
 
-主应用启动时先阻断扩展，关闭旧连接，打开目标库后才发布就绪会话。会话须通过命名空间和模型版本校验。旧时间线、旧命名空间或启动失败时，保留原库和草稿，拒绝向其他库写入。扩展读写遵循共享的[数据规则](DEVELOPMENT.md#数据规则)。[TaskStore](../Shared/TaskStore.swift)
+主应用启动时先阻断扩展，关闭旧连接并打开目标库。在会话锁内核对阻断记录、读取持久化历史和首批任务，检查通过后才发布就绪会话。读取失败、任务全部不可读或会话被替换时，不发布这次启动的就绪状态。会话须通过命名空间和模型版本校验。旧时间线、旧命名空间或启动失败时，保留原库和草稿，拒绝向其他库写入。扩展读写遵循共享的[数据规则](DEVELOPMENT.md#数据规则)。[TaskStore](../Shared/TaskStore.swift)
 
 macOS 14 起，容器访问与代码签名关联，非沙盒应用访问 Widget 容器可能需要授权。不同 ad hoc 构建即使 Bundle ID 和安装路径相同，也要实测覆盖安装后的访问结果。保留 Widget 沙盒和系统保护，容器拒绝时记录错误并验证恢复路径。不得为绕过共享容器问题而移除权限验证、关闭系统保护或重置全局系统登记。[Apple 容器访问说明](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox) · [TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
 
 ## 候选资产验收
+
+在 GitHub 托管的临时 Mac 上，[启动检查](../scripts/check_mac_launch.py)会解压、验签并运行同一 ZIP 两次，核对进程、隔离库和就绪会话。它不操作任务或真实桌面组件。
 
 按[发布说明](RELEASING.md#验收同一份候选)取得候选和 manifest，使用[隔离环境](DEVELOPMENT.md#隔离运行)中的合成任务验收。记录源码、资产散列、系统、硬件和实际覆盖。每版的结果与未覆盖项写在对应的 [Release 说明](https://github.com/JS-banana/lets-do/releases)。
 
