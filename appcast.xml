@@ -5,16 +5,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Let’s Do</title>
     <sparkle:bundleIdentifier>com.panion.letsdo</sparkle:bundleIdentifier>
     <item>
-      <title>Let’s Do v0.4.7</title>
-      <sparkle:version>20</sparkle:version>
-      <sparkle:shortVersionString>0.4.7</sparkle:shortVersionString>
+      <title>Let’s Do v0.5.0</title>
+      <sparkle:version>21</sparkle:version>
+      <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/JS-banana/lets-do/releases/tag/v0.4.7</link>
-      <description>&lt;a href="https://github.com/JS-banana/lets-do/releases/tag/v0.4.7"&gt;查看 v0.4.7 的发行说明&lt;/a&gt;</description>
-      <enclosure url="https://github.com/JS-banana/lets-do/releases/download/v0.4.7/lets-do-0.4.7-macos-universal.zip" length="6570985" type="application/octet-stream" sparkle:edSignature="V0U/6ua2Ayp43AlO8TKxQGR6JyFRB8EbGLdtaBUdNzIBeTkVaXhout2v5f9xc3l9AbZFyOXt+TXCzVaA3vGEAA=="></enclosure>
+      <link>https://github.com/JS-banana/lets-do/releases/tag/v0.5.0</link>
+      <description>&lt;a href="https://github.com/JS-banana/lets-do/releases/tag/v0.5.0"&gt;查看 v0.5.0 的发行说明&lt;/a&gt;</description>
+      <enclosure url="https://github.com/JS-banana/lets-do/releases/download/v0.5.0/lets-do-0.5.0-macos-universal.zip" length="7219633" type="application/octet-stream" sparkle:edSignature="FpCUwJ2ml5OAKGrJLsZ0gBKqvm+4WN4lTQPGoGgTVWKsq3PuTiIa4dth99SSZVTXHe8b8N1AXXqtxVWW8V1WCQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 8boDlbCr8jGE/iDoHJ+SsQjxEbCKXWynZPIXyaZOGkrPBYWAQJZiVPmnIuJuu2dcBPI/aKRNuKmM2PfioTX5AA==
+edSignature: bLxxQZMFOJ+v+cOGVkYoDh7M5hrBnHmAW2uitscXeBgnUgV+aGrWdiOeRHb1qTD2nwutrjI+GF4pg91Bg6tBDQ==
 length: 1276
 -->
