@@ -2,13 +2,14 @@
 """Run the project's Xcode builds/tests and retain commands, logs and source identity."""
 import argparse
 import datetime
-import hashlib
 import json
 from pathlib import Path
 import platform
 import re
 import subprocess
 import sys
+
+from build_inputs import current_model, sha256, source_hashes
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -74,22 +75,8 @@ def parse_local_capture_metrics(log_path):
     return metrics
 
 
-def collect_source_hashes():
-    sources = {}
-    for path in sorted(ROOT.rglob("*")):
-        relative = path.relative_to(ROOT)
-        if any(part.startswith(".") or part == "xcuserdata" for part in relative.parts) or not path.is_file():
-            continue
-        if (relative.parent == Path("scripts") and path.suffix == ".py" or
-                path.suffix in (".swift", ".m", ".pbxproj", ".xcconfig", ".plist", ".entitlements", ".xcscheme") or
-                path.name == "contents" or
-                any(part.endswith(".xcassets") for part in relative.parts)):
-            sources[str(relative)] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return sources
-
-
 # Freeze the source identity before any job starts; the report retains this map.
-source_sha256 = collect_source_hashes()
+source_sha256 = source_hashes(ROOT)
 jobs = []
 if args.check == "distribution-build":
     jobs = [("mac-distribution-build", "LetsDoDistribution", "generic/platform=macOS",
@@ -112,15 +99,20 @@ for name, scheme, destination, extra in jobs:
         process = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
     result = {"check": name, "command": command, "startedAt": started,
               "finishedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(), "exitCode": process.returncode,
-              "log": str(log.relative_to(ROOT)), "logSHA256": hashlib.sha256(log.read_bytes()).hexdigest()}
+              "log": str(log.relative_to(ROOT)), "logSHA256": sha256(log)}
     if args.check == "unit":
-        result["testSummary"] = parse_test_summary(log)
+        summary = parse_test_summary(log)
+        result["testSummary"] = summary
+        result["testSummaryValid"] = bool(summary and summary["total"] > summary["skipped"] and not summary["failures"])
+        if process.returncode == 0 and not result["testSummaryValid"]:
+            print("No successful XCTest suite was recorded.", flush=True)
         local_capture_metrics = parse_local_capture_metrics(log)
         if local_capture_metrics is not None:
             result["localCaptureMetrics"] = local_capture_metrics
+    result["passed"] = process.returncode == 0 and result.get("testSummaryValid", True)
     results.append(result)
-    print(name, "PASS" if process.returncode == 0 else "FAIL", "log:", result["log"], flush=True)
-    if process.returncode:
+    print(name, "PASS" if result["passed"] else "FAIL", "log:", result["log"], flush=True)
+    if not result["passed"]:
         lines = log.read_text(errors="replace").splitlines()
         diagnostics = [line.strip()[:1000] for line in lines
                        if re.search(r"(?:fatal error|error:|\*\* TEST FAILED \*\*|Test (?:Case|Suite) .*\bfailed\b|"
@@ -144,25 +136,25 @@ if app.is_dir():
         log = output / f"{name}.log"
         log.write_text(process.stdout + process.stderr)
         registration_cleanup.append({"command": command, "exitCode": process.returncode,
-                                     "log": str(log.relative_to(ROOT)), "logSHA256": hashlib.sha256(log.read_bytes()).hexdigest()})
+                                     "log": str(log.relative_to(ROOT)), "logSHA256": sha256(log)})
         # Removing the app may already have removed its plug-in registration.
         already_absent = process.returncode == 1 and "-10814" in process.stdout + process.stderr
         if required and process.returncode != 0 and not already_absent:
             cleanup_passed = False
     cleanup_passed = cleanup_passed and widget.is_dir()
-elif all(item["exitCode"] == 0 for item in results):
+elif all(item["passed"] for item in results):
     cleanup_passed = False
 print("Build registration cleanup", "PASS" if cleanup_passed else "FAIL", flush=True)
 
 # A changed source invalidates this run as stable-source acceptance evidence.
-source_sha256_after = collect_source_hashes()
+source_sha256_after = source_hashes(ROOT)
 source_changed = sorted(path for path in set(source_sha256) | set(source_sha256_after)
                         if source_sha256.get(path) != source_sha256_after.get(path))
 automated_checks = "Formal Xcode build jobs."
 if args.check == "unit":
     automated_checks += " LetsDoTests XCTest results are parsed from the command log."
 report = {"timestamp": stamp, "kind": args.check, "configuration": configuration,
-          "hostOS": platform.mac_ver()[0], "architecture": platform.machine(),
+          "model": current_model(ROOT), "hostOS": platform.mac_ver()[0], "architecture": platform.machine(),
           "xcode": subprocess.run(["xcodebuild", "-version"], capture_output=True, text=True).stdout.strip(),
           "sourceSHA256": source_sha256, "sourceChangedDuringCheck": source_changed,
           "sourceStableForAcceptance": not source_changed, "results": results,
@@ -175,4 +167,4 @@ report = {"timestamp": stamp, "kind": args.check, "configuration": configuration
 report_path = output / "report.json"
 report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 print("Evidence:", report_path.relative_to(ROOT), flush=True)
-sys.exit(0 if all(item["exitCode"] == 0 for item in results) and not source_changed and cleanup_passed else 1)
+sys.exit(0 if all(item["passed"] for item in results) and not source_changed and cleanup_passed else 1)
