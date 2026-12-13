@@ -1,0 +1,43 @@
+<div align="center">
+  <img src="App/Assets.xcassets/AppIcon.appiconset/mac-128@2x.png" width="88" alt="Let’s Do app icon">
+  <h1>Let’s Do</h1>
+  <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
+  <p>A native Mac task planner for ideas that don’t have a date yet.</p>
+  <p>
+    <a href="https://github.com/JS-banana/lets-do/releases/latest"><strong>Download for Mac</strong></a> ·
+    <a href="docs/USAGE.md">User guide (中文)</a> ·
+    <a href="CHANGELOG.md">What’s new (中文)</a>
+  </p>
+  <p><sub>macOS 14 or later · Apple silicon and Intel · Chinese interface · MIT license</sub></p>
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/bookmarks.png">
+  <img src="docs/images/readme/writing.png" alt="A task list beside the opening scene and shot list for a cycling film">
+</picture>
+
+<p align="center"><sub><a href="docs/images/readme/writing.png">Today in light mode</a> · <a href="docs/images/readme/bookmarks.png">Bookmarks in dark mode</a> · Sample tasks in the built-in handwriting style</sub></p>
+
+## Capture the idea while it’s fresh
+
+Press `⌃⌥N` in any app while Let’s Do is running. Write the title, press Return, and keep writing. For a short film, that might be a shot list. For a product idea, start with the built-in brief. Close an existing task to save your edits.
+
+Bookmark an idea to find it under **待办 → 备选**. Search the title or a line in the note. You can give it a date later, or just pick a week.
+
+## Plan a week in the context of the month
+
+![December in the monthly calendar, showing multi-day projects, completed tasks and four tasks awaiting a day](docs/images/readme/month.png)
+
+The calendar opens on the current month. Choose a week from **待安排** and drag a task onto a day. Today keeps earlier unfinished tasks in view. When you check one off, you can undo it from the toolbar.
+
+- **On your desktop**, use Today, Week or Month widgets to see the plan and complete tasks.
+- **On your phone**, [connect Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合) to add and complete tasks in the selected list. Let’s Do syncs while it’s running on your Mac.
+- **On this Mac**, [switch to Handwriting](docs/USAGE.md#外观和字体) for titles, notes or navigation. Chinese and English fonts are included and work offline. Your library stays local and can be exported as JSON.
+
+## Get started
+
+Drag Let’s Do from the DMG to Applications. This ad hoc signed preview is not notarized. macOS may ask you to [approve the first launch](docs/USAGE.md#安装与首次打开).
+
+**Before upgrading from 0.4.x**, save open drafts and [export a JSON backup](docs/USAGE.md#备份与恢复) first. Version 0.5 upgrades your library when it opens. Older versions can’t reopen it.
+
+[Update notes](docs/USAGE.md#更新与反馈) · [Report an issue](https://github.com/JS-banana/lets-do/issues) · [Development guide (中文)](docs/DEVELOPMENT.md) · [Code license](LICENSE) · [Font licenses](docs/DEVELOPMENT.md#内置字体)

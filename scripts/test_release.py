@@ -110,7 +110,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_both_readmes_link_to_the_same_local_screenshots(self):
         pages = []
-        for name in ("README.md", "README.zh.md"):
+        for name in ("README.md", "README.en.md"):
             text = (ROOT / name).read_text()
             targets = re.findall(r'(?:\]\(|(?:href|src|srcset)=")([^\s")]+)', text)
             local = {url.split("#", 1)[0] for url in targets if not url.startswith(("https://", "#"))}
