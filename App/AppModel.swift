@@ -86,6 +86,8 @@ final class AppModel: ObservableObject {
             let blockedSession = StoreSession.isLocalBuild ? nil : try StoreSession.blockExtensions()
             try store?.close()
             store = nil
+            // The blocked session prevents an old widget from committing an Intent during replacement.
+            let retiringWidgets = blockedSession == nil ? [] : WidgetExtensionRecovery.retireReplacedProcesses()
             let session = try StoreSession.forMainApp(blockedSession: blockedSession)
             let directory = try session.directory()
             let opened = try TaskStore(directory: directory, session: StoreSession.isLocalBuild ? nil : session)
@@ -103,6 +105,11 @@ final class AppModel: ObservableObject {
             capture.attach(to: opened, tasks: tasks, skipping: unreadableIDs)
             reminders.attach(opened)
             Task { await reminders.refreshIfConnected() }
+            if !retiringWidgets.isEmpty {
+                await WidgetExtensionRecovery.waitForExit(retiringWidgets)
+                guard store === opened else { return }
+            }
+            WidgetCenter.shared.reloadAllTimelines()
         } catch {
             try? store?.close()
             store = nil
@@ -127,6 +134,7 @@ final class AppModel: ObservableObject {
         do {
             guard let store else { return false }
             apply(try store.readableSnapshots())
+            WidgetCenter.shared.reloadAllTimelines()
             return true
         } catch {
             // A transient read error does not mean the library became empty.
@@ -174,7 +182,6 @@ final class AppModel: ObservableObject {
                 error = "没有找到这条任务。请检查当前任务库。"
             }
         }
-        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // Success describes the action; snapshot read errors are reported separately by reload().

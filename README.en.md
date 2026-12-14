@@ -30,7 +30,7 @@ Bookmark an idea to find it under **待办 → 备选**. Search the title or a l
 
 The calendar opens on the current month. Choose a week from **待安排** and drag a task onto a day. Today keeps earlier unfinished tasks in view. When you check one off, you can undo it from the toolbar.
 
-- **On your desktop**, use Today, Week or Month widgets to see the plan and complete tasks.
+- **On your desktop**, use Today, Week or Month widgets to see the plan and complete tasks. Open Let’s Do after an update to refresh your [desktop widgets](docs/USAGE.md#添加桌面小组件).
 - **On your phone**, [connect Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合) to add and complete tasks in the selected list. Let’s Do syncs while it’s running on your Mac.
 - **On this Mac**, [switch to Handwriting](docs/USAGE.md#外观和字体) for titles, notes or navigation. Chinese and English fonts are included and work offline. Your library stays local and can be exported as JSON.
 
