@@ -2,20 +2,16 @@ import AppKit
 import SwiftUI
 
 struct AboutView: View {
+    @EnvironmentObject private var updates: MacUpdates
     @State private var showingFontLicenses = false
     private static let project = "JS-banana/lets-do"
     static let repository = URL(string: "https://github.com/\(project)")!
     static let releases = repository.appendingPathComponent("releases")
 
-    // Release builds can override both numbers without changing the project file.
     static func versionText(from info: [String: Any]) -> String {
-        let fields = [("CFBundleShortVersionString", "版本"), ("CFBundleVersion", "构建")]
-        let parts = fields.compactMap { key, label -> String? in
-            guard let value = (info[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !value.isEmpty else { return nil }
-            return "\(label) \(value)"
-        }
-        return parts.isEmpty ? "版本信息不可用" : parts.joined(separator: " · ")
+        guard let version = (info["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty else { return "版本信息不可用" }
+        return "版本 \(version)"
     }
 
     var body: some View {
@@ -33,6 +29,16 @@ struct AboutView: View {
                 .font(.body.monospacedDigit()).foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .accessibilityIdentifier("appVersion")
+            if updates.available {
+                HStack(spacing: 16) {
+                    Toggle("自动检查更新", isOn: $updates.automatic)
+                        .toggleStyle(.checkbox)
+                        .accessibilityIdentifier("automaticUpdates")
+                    Button(updates.checkTitle) { updates.check() }
+                        .accessibilityIdentifier("checkUpdates")
+                }
+                .padding(.top, 12)
+            }
             HStack(spacing: 16) {
                 projectLink("GitHub · \(Self.project)", destination: Self.repository)
                 Divider().frame(height: 14)

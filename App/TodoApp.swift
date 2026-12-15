@@ -6,26 +6,27 @@ struct TodoApp: App {
     @StateObject private var model = AppModel()
     @State private var settingsPage = SettingsView.Page.appearance
     @AppStorage(AppAppearance.preference) private var appearance = AppAppearance.system
-    @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.Family.system
+    @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.defaultFamily
     @AppStorage(TaskTypeface.scopePreference) private var fontScope = TaskTypeface.Scope.titles
     private var taskTypeface: TaskTypeface { TaskTypeface(family: fontFamily, scope: fontScope) }
-    #if MAC_DISTRIBUTION
     @StateObject private var updates = MacUpdates()
-    #endif
     @Environment(\.scenePhase) private var scenePhase
     private let isUnitTestHost = ProcessInfo.processInfo.environment["LETSDO_UNIT_TEST_HOST"] == "1"
+
+    init() {
+        if !isUnitTestHost { TaskTypeface.preparePreferences(in: .standard) }
+    }
 
     var body: some Scene {
         WindowGroup("Let’s Do", id: "main") {
             MainView(model: model)
+                .environmentObject(updates)
                 .environment(\.taskTypeface, taskTypeface)
                 .preferredColorScheme(appearance.scheme)
                 .task {
                     // Hosted tests open their own temporary TaskStore instances.
                     guard !isUnitTestHost else { return }
-                    #if MAC_DISTRIBUTION
                     updates.startIfEnabled()
-                    #endif
                     if !model.loaded { await model.start() }
                 }
                 .frame(minWidth: 680, minHeight: 560)
@@ -37,20 +38,18 @@ struct TodoApp: App {
         .handlesExternalEvents(matching: ["\(AppDestination.scheme)://task", "\(AppDestination.scheme)://calendar", "\(AppDestination.scheme)://open"])
         .commands {
             TaskCommands(model: model, settingsPage: $settingsPage)
-            #if MAC_DISTRIBUTION
             CommandGroup(after: .appInfo) {
                 if updates.available {
-                    Button("检查更新…") { updates.check() }
+                    Button(updates.checkTitle) { updates.check() }
                     Toggle("自动检查更新", isOn: $updates.automatic)
                 }
             }
-            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && model.loaded {
                 Task {
                     model.reload()
-                    await model.reminders.refreshIfConnected()
+                    await model.reminders.refreshIfConnected(onActivation: NSApp.isActive)
                 }
             }
         }
@@ -70,6 +69,7 @@ struct TodoApp: App {
 
         Settings {
             SettingsView(model: model, page: $settingsPage)
+                .environmentObject(updates)
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .preferredColorScheme(appearance.scheme)
         }

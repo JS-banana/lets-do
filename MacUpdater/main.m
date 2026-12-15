@@ -2,6 +2,29 @@
 #import <Sparkle/Sparkle.h>
 #import <unistd.h>
 
+// Only Sparkle decides whether an update is eligible. The app can bring the
+// pending alert to the front with the same command as a manual check.
+@interface UpdateReminders : NSObject <SPUStandardUserDriverDelegate>
+@end
+
+@implementation UpdateReminders
+- (BOOL)supportsGentleScheduledUpdateReminders { return YES; }
+
+- (BOOL)standardUserDriverShouldHandleShowingScheduledUpdate:(SUAppcastItem *)update
+                                         andInImmediateFocus:(BOOL)immediateFocus {
+    return update.isCriticalUpdate;
+}
+
+- (void)standardUserDriverWillHandleShowingUpdate:(BOOL)handled forUpdate:(SUAppcastItem *)update
+                                           state:(SPUUserUpdateState *)state {
+    if (!handled) write(STDOUT_FILENO, "A", 1);
+}
+
+- (void)standardUserDriverWillFinishUpdateSession {
+    write(STDOUT_FILENO, "D", 1);
+}
+@end
+
 // The host owns stdin. EOF ends the helper when the app quits, including during installation.
 int main(void) {
     @autoreleasepool {
@@ -14,7 +37,9 @@ int main(void) {
             ![[host.bundleIdentifier stringByAppendingString:@".updater"]
                 isEqualToString:NSBundle.mainBundle.bundleIdentifier]) return 1;
 
-        SPUStandardUserDriver *driver = [[SPUStandardUserDriver alloc] initWithHostBundle:host delegate:nil];
+        // Sparkle holds the delegate weakly for the duration of the run loop.
+        __attribute__((objc_precise_lifetime)) UpdateReminders *reminders = [UpdateReminders new];
+        SPUStandardUserDriver *driver = [[SPUStandardUserDriver alloc] initWithHostBundle:host delegate:reminders];
         SPUUpdater *updater = [[SPUUpdater alloc] initWithHostBundle:host applicationBundle:host
                                                          userDriver:driver delegate:nil];
         NSError *error = nil;

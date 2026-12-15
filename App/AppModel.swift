@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import WidgetKit
@@ -104,7 +105,7 @@ final class AppModel: ObservableObject {
             loaded = true
             capture.attach(to: opened, tasks: tasks, skipping: unreadableIDs)
             reminders.attach(opened)
-            Task { await reminders.refreshIfConnected() }
+            Task { await reminders.refreshIfConnected(onActivation: NSApp.isActive) }
             if !retiringWidgets.isEmpty {
                 await WidgetExtensionRecovery.waitForExit(retiringWidgets)
                 guard store === opened else { return }

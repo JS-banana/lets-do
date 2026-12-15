@@ -105,6 +105,7 @@ final class MacReminders: ObservableObject {
     @Published private var handoffStates: [UUID: MacReminderHandoffStatus] = [:]
     private var handoffs: [UUID: ReminderExport] = [:]
     private var refreshQueued = false
+    private var attemptedPermissionRecovery = false
     private(set) var hasPriorLinks = false
     private var previewItems: [MacReminderScope: [MacReminderCandidate]] = [:]
 
@@ -116,10 +117,15 @@ final class MacReminders: ObservableObject {
         }
     }
 
-    /// Sync stays on but cannot run, or some links wait for the user's review.
-    var syncNeedsAttention: Bool {
-        autoSync && (!authorized || selectedListID == nil || syncSummary.needsReview > 0)
+    var syncAttention: String? {
+        guard autoSync else { return nil }
+        if !authorized { return busy && canRequestPermission ? nil : "提醒事项需要授权" }
+        if selectedListID == nil { return "同步清单不可用" }
+        if syncSummary.needsReview > 0 { return "有提醒事项待核对" }
+        return nil
     }
+
+    var syncNeedsAttention: Bool { syncAttention != nil }
 
     var manualCandidates: [MacReminderCandidate] {
         autoSync ? candidates.filter(\.requiresManualImport) : candidates
@@ -166,6 +172,7 @@ final class MacReminders: ObservableObject {
     func requestPermission() async {
         guard store != nil, !busy else { return }
         guard source.canRequestPermission else { await refresh(); return }
+        attemptedPermissionRecovery = true
         let token = UUID()
         generation = token
         busy = true
@@ -222,11 +229,18 @@ final class MacReminders: ObservableObject {
         return authorized && lists.contains { $0.scope == link.scope }
     }
 
-    func refreshIfConnected() async {
+    func refreshIfConnected(onActivation: Bool = false) async {
         guard let store, store.container != nil else { return }
         do {
             let links = try ReminderLinks.read(from: store.directory)
             guard links.selected != nil || links.exports?.isEmpty == false else { return }
+            // A replacement build may have to ask macOS again. Only resume a
+            // previously enabled list in the foreground, never on a store notification.
+            if onActivation, !busy, !attemptedPermissionRecovery, links.autoSync == true,
+               links.selected != nil, source.canRequestPermission {
+                await requestPermission()
+                return
+            }
             await refresh()
         } catch { message = error.localizedDescription }
     }

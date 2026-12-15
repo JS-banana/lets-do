@@ -5,6 +5,26 @@ import XCTest
 @testable import LetsDo
 
 final class TaskTypefaceTests: XCTestCase {
+    func testFirstRunUsesHandwritingAcrossWorkspaceAndKeepsSavedChoices() throws {
+        let suite = "test.letsdo.font.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        TaskTypeface.preparePreferences(in: defaults)
+        XCTAssertEqual(TaskTypeface.defaultFamily, .handwriting)
+        XCTAssertEqual(defaults.string(forKey: TaskTypeface.scopePreference), "workspace")
+
+        defaults.set("system", forKey: TaskTypeface.preference)
+        defaults.set("content", forKey: TaskTypeface.scopePreference)
+        TaskTypeface.preparePreferences(in: defaults)
+        XCTAssertEqual(defaults.string(forKey: TaskTypeface.preference), "system")
+        XCTAssertEqual(defaults.string(forKey: TaskTypeface.scopePreference), "content")
+
+        defaults.set("xiaolai", forKey: TaskTypeface.preference)
+        defaults.removeObject(forKey: TaskTypeface.scopePreference)
+        TaskTypeface.preparePreferences(in: defaults)
+        XCTAssertNil(defaults.object(forKey: TaskTypeface.scopePreference))
+    }
+
     @MainActor
     func testLegacyXiaolaiPreferenceOnlyChangesTitles() throws {
         XCTAssertEqual(TaskTypeface.preference, "TaskTitleTypeface")

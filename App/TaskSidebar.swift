@@ -20,6 +20,7 @@ enum TaskDestination: String {
 struct TaskSidebar: View {
     @Binding var destination: TaskDestination
     let reminders: MacReminders
+    @EnvironmentObject private var updates: MacUpdates
     @Environment(\.taskTypeface) private var typeface
     @Environment(\.openSettings) private var openSettings
 
@@ -54,6 +55,21 @@ struct TaskSidebar: View {
             .listStyle(.sidebar)
             .padding(.vertical, 6)
             Divider().padding(.horizontal, 16)
+            if updates.updateAvailable {
+                Button { updates.check() } label: {
+                    HStack(spacing: 8) {
+                        sidebarSymbol("arrow.down.circle.fill")
+                        Text(updates.checkTitle).font(.body.weight(.medium))
+                    }
+                    .foregroundStyle(.tint)
+                    .padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("查看更新内容并选择是否安装")
+                .accessibilityIdentifier("showAvailableUpdate")
+            }
             Button { openSettings() } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {

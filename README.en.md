@@ -30,13 +30,15 @@ Bookmark an idea to find it under **待办 → 备选**. Search the title or a l
 
 The calendar opens on the current month. Choose a week from **待安排** and drag a task onto a day. Today keeps earlier unfinished tasks in view. When you check one off, you can undo it from the toolbar.
 
-- **On your desktop**, use Today, Week or Month widgets to see the plan and complete tasks. Open Let’s Do after an update to refresh your [desktop widgets](docs/USAGE.md#添加桌面小组件).
-- **On your phone**, [connect Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合) to add and complete tasks in the selected list. Let’s Do syncs while it’s running on your Mac.
-- **On this Mac**, [switch to Handwriting](docs/USAGE.md#外观和字体) for titles, notes or navigation. Chinese and English fonts are included and work offline. Your library stays local and can be exported as JSON.
+- **On your desktop**, preview sample tasks in the widget gallery before adding Today, Week or Month. Open Let’s Do after an update to refresh your [desktop widgets](docs/USAGE.md#添加桌面小组件).
+- **On your phone**, [connect Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合) to add and complete tasks. Your Mac remembers the list. If macOS asks again after an update, allow access to resume syncing.
+- **On this Mac**, titles, notes and navigation default to [Handwriting](docs/USAGE.md#外观和字体). Adjust its scope or switch to the system font in **设置 → 外观**. Your library stays local and can be exported as JSON.
 
 ## Get started
 
 Drag Let’s Do from the DMG to Applications. This ad hoc signed preview is not notarized. macOS may ask you to [approve the first launch](docs/USAGE.md#安装与首次打开).
+
+Update checks are on by default. Click **查看新版本…** above Settings in the sidebar to review an update before installing it. Use **设置 → 关于** to turn off automatic checks or check manually.
 
 **Before upgrading from 0.4.x**, save open drafts and [export a JSON backup](docs/USAGE.md#备份与恢复) first. Version 0.5 upgrades your library when it opens. Older versions can’t reopen it.
 

@@ -8,11 +8,13 @@ MacDistribution 包含主应用和今日、周、月三个 Widget。构建不需
 
 打包器把独立的 `Update.app` 放入主应用的 `Contents/Helpers`。只有助手链接 Sparkle。主应用通过私有管道发起检查，进程结束时管道关闭。助手只更新包含它的宿主应用。[应用内更新与验签](RELEASING.md#mac-应用内更新)
 
+主应用和打包配置都默认开启 `SUEnableAutomaticChecks`，保留显式关闭的选择。助手通过 [Sparkle 的更新提醒委托](https://sparkle-project.org/documentation/gentle-reminders/)处理定期检查。普通新版通过标准输出通知主应用显示侧栏按钮，点击后由 Sparkle 展示同一次更新，结束会话或助手退出时清除提示。用户手动检查和关键更新沿用标准窗口。没有内置助手时隐藏更新入口。
+
 ad hoc 签名没有 Team ID，Hardened Runtime 默认的库校验会拒绝加载独立签名的 Sparkle。打包时保留 Sparkle 官方签名，只给助手设置库校验例外。macOS 14 的库加载约束将允许的第三方代码限定为固定发行包中两个架构的 Sparkle CDHash，打包器分别检查两个切片的签名约束。主应用和 Widget 沿用各自的权限。[打包脚本](../scripts/package-mac.py) · [Apple 库加载约束说明](https://developer.apple.com/videos/play/wwdc2023/10266/)
 
 ## 覆盖安装后的 Widget 刷新
 
-应用内更新和手动替换都可能留下旧扩展进程。即使磁盘和系统登记已是新版，旧进程生成的时间线仍可能被 `chronod` 以 `Bundle version did not match` 拒收。单看扩展的 `widget.timeline` 或刷新请求无法证明桌面已更新。
+应用内更新和手动替换都可能留下旧扩展进程。即使磁盘和系统登记已是新版，旧进程生成的时间线、图库快照和占位内容仍可能被 `chronod` 以 `Bundle version did not match` 拒收。单看扩展的 `widget.timeline` 或刷新请求无法证明桌面已更新。
 
 分发版启动阻断扩展写入后，[WidgetExtensionRecovery](../App/WidgetExtensionRecovery.swift) 只检查当前用户的同名进程。核对宿主与扩展身份、原始启动路径和可执行映射，确认映射文件与当前安装的文件设备号或 inode 不同，才向该进程发送一次 `SIGTERM`。信息不足时跳过，不按名称批量退出。进程检查依赖 macOS SDK 中标为私有的 [libproc 接口](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h)，系统升级后需复验。任务库就绪后，主应用最多再等约一秒让旧进程退出，随后请求刷新，不强制终止或重置系统登记。
 
@@ -33,7 +35,7 @@ macOS 14 起，容器访问与代码签名关联，非沙盒应用访问 Widget 
 | 项目 | 在同一候选上观察 |
 |---|---|
 | 安装与冷启 | 从 DMG 拖放安装，按[首次打开步骤](USAGE.md#安装与首次打开)启动，通过系统搜索找到应用。新建测试任务并重启，核对 UUID、安排和草稿。 |
-| 系统放置与链接 | 从系统图库分别把今日、周、月组件放入通知中心和桌面。核对显示的任务、日期和快速记链接。两种放置位置分别记录。 |
+| 系统放置与链接 | 检查系统图库中今日、周、月共七种尺寸组合可显示示例任务。分别放入通知中心和桌面，核对已切换为所选库的任务、日期和快速记链接。两种放置位置分别记录。 |
 | 完成与时间线 | 分别在主应用前台、关窗仍运行、进程完全退出时勾选并连点。核对 Intent 的进程、PID、动作 ID、提交和实际显示。重启主应用，按原任务 UUID 读回完成状态。 |
 | 冷启与过期操作 | 验证快速记冷启能恢复草稿。已删除任务、旧时间线、切库、缺库及不兼容模型必须拒绝误写。 |
 | 覆盖安装与权限 | 保留已放置的小组件和旧进程，分别用应用内更新和 DMG 覆盖安装。确认新版扩展接手、`chronod` 接收时间线、桌面与通知中心显示新内容。重开同一版本应保留当前扩展。单独核对同一容器访问、授权提示、拒绝与恢复。 |

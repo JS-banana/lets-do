@@ -6,6 +6,7 @@ struct SettingsView: View {
     enum Page { case appearance, shortcuts, reminders, storage, about }
 
     @ObservedObject var model: AppModel
+    @EnvironmentObject private var updates: MacUpdates
     @ObservedObject private var reminders: MacReminders
     @ObservedObject private var captureHotKey = GlobalCaptureHotKey.shared
     @Environment(\.dismiss) private var dismiss
@@ -32,11 +33,10 @@ struct SettingsView: View {
         case .appearance: return 374
         case .shortcuts: return 274
         case .reminders:
-            if showingSyncRules { return 432 }
-            if reminders.autoSync || reminders.message != nil { return 370 }
-            return 266
+            let base: CGFloat = reminders.autoSync || reminders.message != nil ? 334 : 246
+            return showingSyncRules ? base + 144 : base
         case .storage: return showingStorageDetails ? 454 : 356
-        case .about: return 244
+        case .about: return updates.available ? 300 : 244
         }
     }
 

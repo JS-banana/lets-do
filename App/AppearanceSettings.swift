@@ -3,7 +3,7 @@ import SwiftUI
 
 struct AppearanceSettings: View {
     @AppStorage(AppAppearance.preference) private var appearance = AppAppearance.system
-    @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.Family.system
+    @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.defaultFamily
     @AppStorage(TaskTypeface.scopePreference) private var fontScope = TaskTypeface.Scope.titles
     private let available = TaskTypeface.handwritingDescriptor != nil
 

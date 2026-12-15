@@ -7,11 +7,17 @@ struct TaskEntry: TimelineEntry, Sendable {
     let namespace: String
     let message: String
     var unavailable = false
+    var isPreview = false
+
+    static func preview(at date: Date = .now) -> TaskEntry {
+        TaskEntry(date: date, tasks: CalendarTask.gallerySamples(on: Day(date: date, timeZone: .current)),
+                  namespace: "", message: "", isPreview: true)
+    }
 }
 
 struct TaskProvider: TimelineProvider {
     func placeholder(in context: Context) -> TaskEntry {
-        TaskEntry(date: Date(), tasks: [], namespace: "", message: "")
+        .preview()
     }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (TaskEntry) -> Void) {
@@ -20,6 +26,10 @@ struct TaskProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<TaskEntry>) -> Void) {
+        if context.isPreview {
+            completion(Timeline(entries: [.preview()], policy: .never))
+            return
+        }
         Task { @MainActor in
             do {
                 let session = try StoreSession.forExtension()
@@ -56,7 +66,9 @@ struct TaskWidgetView: View {
 
     var body: some View {
         WidgetCalendarView(date: entry.date, tasks: entry.tasks, mode: mode, family: family,
-                           message: entry.message, unavailable: entry.unavailable, storeNamespace: entry.namespace)
+                           message: entry.message, unavailable: entry.unavailable, storeNamespace: entry.namespace,
+                           isPreview: entry.isPreview)
+            .allowsHitTesting(!entry.isPreview)
             .containerBackground(for: .widget) { AppStyle.surface(colorScheme) }
     }
 }
