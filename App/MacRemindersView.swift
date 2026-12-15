@@ -35,11 +35,15 @@ struct MacReminderSettingsHint: View {
     @ObservedObject var reminders: MacReminders
 
     var body: some View {
-        if reminders.syncNeedsAttention {
-            Label("提醒事项同步需处理", systemImage: "exclamationmark.triangle.fill")
-                .font(.callout).foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("reminderSyncAttention")
+        if let issue = reminders.syncAttention {
+            Label {
+                Text(issue)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("reminderSyncAttention")
         }
     }
 }
@@ -124,8 +128,8 @@ struct MacReminderSyncSettings: View {
                             .accessibilityIdentifier("requestRemindersAccess")
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("使用 Apple 提醒事项")
-                            Text("在 iPhone 上查看和完成 Mac 里的任务。")
+                            Text(reminders.autoSync ? "恢复提醒事项访问" : "使用 Apple 提醒事项")
+                            Text(reminders.autoSync ? "已保存原清单和同步设置。" : "在 iPhone 上查看和完成 Mac 里的任务。")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                     }
@@ -158,9 +162,10 @@ struct MacReminderSyncSettings: View {
                 }
             }
 
-            if reminders.autoSync || reminders.message != nil {
+            let showsCounts = reminders.autoSync && reminders.authorized && reminders.selectedListID != nil
+            if showsCounts || reminders.message != nil {
                 Section("同步状态") {
-                    if reminders.autoSync {
+                    if showsCounts {
                         LabeledContent("已同步", value: "\(reminders.syncSummary.synced) 条")
                         if reminders.syncSummary.needsReview > 0 {
                             LabeledContent("需要核对", value: "\(reminders.syncSummary.needsReview) 条")
@@ -176,10 +181,29 @@ struct MacReminderSyncSettings: View {
             }
 
             Section {
-                DisclosureGroup("哪些变化会同步？", isExpanded: $showingRules) {
-                    Text("Let’s Do 运行时，会导入清单里的新提醒，并同步任务标题、日期和完成状态。")
-                    Text("手机上改名、改日期或勾选完成会更新 Mac 任务。两边同时修改同一项时以 Mac 为准。取消勾选或删除提醒会保留 Mac 任务。")
-                    Text("在 Mac 把任务移入回收站，会删除对应的同步提醒。关闭同步后，已关联提醒的完成状态仍可传回 Mac。")
+                VStack(alignment: .leading, spacing: 10) {
+                    Button { showingRules.toggle() } label: {
+                        HStack {
+                            Text("哪些变化会同步？")
+                            Spacer()
+                            Image(systemName: showingRules ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 26)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("toggleReminderRules")
+                    .accessibilityValue(showingRules ? "已展开" : "已收起")
+                    if showingRules {
+                        Divider()
+                        rule("新增", "Let’s Do 运行时，新任务会发到所选清单，普通新提醒会导入 Mac。")
+                        rule("修改", "标题和日期双向同步。两边都改了同一项时，以 Mac 为准。")
+                        rule("完成", "两边都能勾选完成。在手机上取消勾选，Mac 任务仍保留完成状态。")
+                        rule("删除", "在 Mac 把任务移入回收站会删除对应提醒。删除提醒会保留 Mac 任务。")
+                        rule("关闭同步", "停止导入和推送。手机上已关联提醒的完成状态仍会传回 Mac。")
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -191,6 +215,16 @@ struct MacReminderSyncSettings: View {
         } message: { proposed in
             Text("将把 \(proposed.push) 条未完成任务新建到「\(proposed.list.sourceTitle) · \(proposed.list.title)」，并导入 \(proposed.imports) 条提醒。已关联或曾导入的提醒会在原清单核对。Mac 回收任务也会删除已同步的原提醒，包括暂停期间回收的任务。")
         }
+    }
+
+    private func rule(_ title: String, _ detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title).fontWeight(.medium).frame(width: 58, alignment: .leading)
+            Text(detail).lineSpacing(3).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
     }
 
     private func prepare(accepting previous: Preview? = nil) async {

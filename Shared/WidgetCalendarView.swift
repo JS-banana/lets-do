@@ -8,6 +8,28 @@ enum CalendarWidgetMode {
     case today
 }
 
+extension CalendarTask {
+    /// WidgetKit may ask for gallery content before the app has opened its library.
+    static func gallerySamples(on today: Day) -> [CalendarTask] {
+        guard let monday = today.weekStart else { return [] }
+        var tasks: [CalendarTask] = []
+        func add(_ title: String, on day: Day) {
+            guard let end = day.addingIfPossible(days: 1) else { return }
+            // Same-day rows sort by UUID. Keep the order consistent across sizes.
+            let id = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(tasks.count + 1)))
+            tasks.append(CalendarTask(id: id, title: title, schedule: .allDay(start: day, endExclusive: end),
+                                      isCompleted: day < today))
+        }
+        add("图书馆还书", on: today)
+        add("给薄荷浇水", on: today)
+        for (offset, title) in [(0, "列购物清单"), (2, "取快递"), (4, "预约球场"), (5, "沿河骑车")] {
+            if let day = monday.addingIfPossible(days: offset), day != today { add(title, on: day) }
+        }
+        tasks.append(CalendarTask(id: UUID(), title: "整理旅行照片", schedule: .week(start: monday), isCompleted: false))
+        return tasks
+    }
+}
+
 struct WidgetCalendarView: View {
     let date: Date
     let tasks: [CalendarTask]
@@ -642,7 +664,8 @@ struct WidgetCalendarView: View {
             .accessibilityLabel("查看今天和此前未完成的任务")
             todayRows(overview, limit: family == .systemSmall ? 1 : 2)
             Spacer(minLength: 0)
-            widgetFooter(leading: Link("待办", destination: AppDestination.todo.url), trailing: quickCaptureLink)
+            widgetFooter(leading: Link("待办", destination: AppDestination.todo.url)
+                .buttonStyle(.plain).foregroundStyle(accentForeground), trailing: quickCaptureLink)
             messageView
         }
         .widgetURL(AppDestination.today.url)

@@ -290,7 +290,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/App-Info.plist";
-				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "允许从你选择的清单导入待办、发送指定任务，并读取已发送事项的完成状态。";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "允许导入提醒、发送任务和读取完成状态。开启同步后，标题和日期也会同步，在 Mac 将任务移入回收站会删除对应的提醒。";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -379,7 +379,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/App-Info.plist";
-				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "允许从你选择的清单导入待办、发送指定任务，并读取已发送事项的完成状态。";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "允许导入提醒、发送任务和读取完成状态。开启同步后，标题和日期也会同步，在 Mac 将任务移入回收站会删除对应的提醒。";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

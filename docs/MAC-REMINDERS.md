@@ -35,7 +35,9 @@ Mac 主应用运行时，通过 EventKit 将可读任务与系统提醒关联。
 
 ## 权限与签名
 
-Local 和 MacDistribution 主应用均声明 `NSRemindersFullAccessUsageDescription`，仅用户主动授权时请求完整访问，后台刷新使用现有授权。App 的 EventKit entitlement 是 `com.apple.security.personal-information.calendars`，Widget 不请求提醒事项权限。覆盖安装后 TCC 授权是否保留须用同路径的实际候选验证。[打包脚本](../scripts/package-mac.py) · [EventKit 授权](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)
+Local 和 MacDistribution 主应用均声明 `NSRemindersFullAccessUsageDescription`。首次连接由用户主动请求完整访问，后台刷新只使用现有授权。App 的 EventKit entitlement 是 `com.apple.security.personal-information.calendars`，Widget 不请求提醒事项权限。[EventKit 授权](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)
+
+ad hoc 覆盖安装后，macOS 可能无法将新构建匹配到旧授权。仅在主应用位于前台、关联文件中已开启同步且保存了清单、系统权限为 `notDetermined` 时，每个进程最多自动请求一次。拒绝或受限时保留配置并提示，授权恢复后按原账户和清单标识核对，不按名称重新选择。[代码身份与授权](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) · [打包脚本](../scripts/package-mac.py)
 
 ## 验收步骤
 
@@ -46,7 +48,7 @@ XCTest 使用临时 TaskStore 和可控提醒来源，核对创建、更新、�
 3. 在 iPhone 和 Mac 的系统提醒事项各新建一条，先输入标题保存，再补截止日期，其中一条带时刻。核对 Mac 各导入一次、标题和日期最终正确、手机原时刻保留。另记带时刻而无闹钟时 iPhone 是否通知。手动导入一条重复提醒后在 Mac 回收，核对原系列仍在。
 4. 手机勾选完成，确认 Mac 完成且下轮保持；手机取消完成、改标题、改日期或删除后核对 Mac 任务。两边先后修改同一任务的标题，确认以 Mac 为准。删除对应的未完成提醒后，查看「同步待核对」与显式重新同步。
 5. 完全退出主应用，通过系统 Widget 完成任务，再打开 Let’s Do，核对手机状态。
-6. 用后一份真实 ad hoc 构建覆盖同一安装路径，核对权限是否保留。若需重新授权，记录暂停提示和恢复结果。
+6. 用后一份真实 ad hoc 构建覆盖同一安装路径，核对权限是否保留。若需重新授权，在前台确认后核对原清单、开关和关联，确认没有重复写入。分别验证手动关闭同步、拒绝访问、同名清单和重新授权，不应反复请求或自动改选。
 7. 在 Console 观察空闲期间，确认没有持续的 EventKit 写入或刷新循环。
 8. 让 Mac 主应用留在后台或关闭主窗口，在 iPhone 新建提醒。分别记录它到达 Mac 系统提醒事项和 Let’s Do 的时间，检查两者是否只差几秒。
 9. 用几百条合成任务核对补推数量、耗时和界面响应。每项关联单独落盘，记录设备和样本量。

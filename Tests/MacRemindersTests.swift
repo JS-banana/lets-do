@@ -7,7 +7,8 @@ import XCTest
 @MainActor
 private final class ReminderSourceStub: MacReminderSource {
     var authorized = true
-    var canRequestPermission: Bool { !authorized && permissionRequests == 0 }
+    var canRequestPermission: Bool { !authorized && (permissionRequests == 0 || failPermissionRequest) }
+    var failPermissionRequest = false
     var permissionRequests = 0
     let scope = MacReminderScope(sourceID: "test-account", listID: "test-inbox")
     var available = true
@@ -35,7 +36,11 @@ private final class ReminderSourceStub: MacReminderSource {
     var items: [MacReminderCandidate] = []
     var beforeFetch: (@MainActor () async -> Void)?
 
-    func requestAccess() async throws { permissionRequests += 1; authorized = true }
+    func requestAccess() async throws {
+        permissionRequests += 1
+        if failPermissionRequest { throw AppError.unavailable("simulated permission failure") }
+        authorized = true
+    }
     func lists() -> [MacReminderList] {
         listReads += 1
         return (available ? [.init(scope: scope, title: "收集箱", sourceTitle: "测试账户")] : []) + otherLists
@@ -623,6 +628,83 @@ extension MacRemindersTests {
 
     private var otherList: MacReminderList {
         MacReminderList(scope: .init(sourceID: "other-account", listID: "other-list"), title: "第二清单", sourceTitle: "测试")
+    }
+
+    func testUpgradeResumesEnabledListOnlyInForegroundWithoutDuplicatingWrites() async throws {
+        try await withList { store, source, tool in
+            try store.createTask(id: UUID(), title: "保留关联")
+            await tool.setAutoSync(true)
+            let original = source.items
+            source.authorized = false
+            let reopened = MacReminders(source: source)
+            reopened.attach(store)
+            await reopened.refreshIfConnected()
+            XCTAssertTrue(reopened.autoSync)
+            XCTAssertTrue(reopened.syncNeedsAttention)
+            XCTAssertEqual(source.permissionRequests, 0)
+
+            await reopened.refreshIfConnected(onActivation: true)
+            XCTAssertEqual(source.permissionRequests, 1)
+            XCTAssertTrue(reopened.autoSync)
+            XCTAssertFalse(reopened.syncNeedsAttention)
+            XCTAssertEqual(reopened.selectedListID, source.scope.listID)
+            XCTAssertEqual(reopened.syncSummary.synced, 1)
+            await reopened.refreshIfConnected(onActivation: true)
+            XCTAssertEqual(source.items, original)
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+        }
+    }
+
+    func testActivationRespectsDisabledSyncDeniedAccessAndMissingLists() async throws {
+        try await withList { store, source, tool in
+            source.authorized = false
+            await tool.refreshIfConnected(onActivation: true)
+            XCTAssertEqual(source.permissionRequests, 0)
+            XCTAssertFalse(tool.syncNeedsAttention)
+            source.authorized = true
+            await tool.refresh()
+            await tool.setAutoSync(true)
+            source.authorized = false
+            source.permissionRequests = 1 // A previous denial cannot be prompted again.
+            let reopened = MacReminders(source: source)
+            reopened.attach(store)
+            await reopened.refreshIfConnected(onActivation: true)
+            XCTAssertTrue(reopened.syncNeedsAttention)
+            XCTAssertEqual(source.permissionRequests, 1)
+
+            source.authorized = true
+            source.available = false
+            source.otherLists = [.init(scope: otherList.scope, title: "收集箱", sourceTitle: "测试账户")]
+            await reopened.refreshIfConnected(onActivation: true)
+            XCTAssertNil(reopened.selectedListID)
+            XCTAssertTrue(reopened.syncNeedsAttention)
+            source.available = true
+            await reopened.refreshIfConnected(onActivation: true)
+            XCTAssertTrue(reopened.autoSync)
+            XCTAssertEqual(reopened.selectedListID, source.scope.listID)
+            XCTAssertFalse(reopened.syncNeedsAttention)
+            source.assertWrites(sends: 0, updates: 0, removes: 0)
+        }
+    }
+
+    func testPermissionRecoveryDoesNotLoopAfterErrorAndCanBeRetriedManually() async throws {
+        try await withList { store, source, tool in
+            await tool.setAutoSync(true)
+            source.authorized = false
+            source.failPermissionRequest = true
+            let reopened = MacReminders(source: source)
+            reopened.attach(store)
+            await reopened.refreshIfConnected(onActivation: true)
+            await reopened.refreshIfConnected(onActivation: true)
+            XCTAssertEqual(source.permissionRequests, 1)
+            XCTAssertTrue(reopened.syncNeedsAttention)
+            source.failPermissionRequest = false
+            source.permissionRequests = 0
+            await reopened.requestPermission()
+            XCTAssertEqual(reopened.selectedListID, source.scope.listID)
+            XCTAssertFalse(reopened.syncNeedsAttention)
+            source.assertWrites(sends: 0, updates: 0, removes: 0)
+        }
     }
 
     func testAutomaticDueUsesOnlyConcreteStartDatesAndTimes() throws {

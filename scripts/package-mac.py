@@ -149,7 +149,7 @@ def embed_updater(app, public_key):
     info_path = app / "Contents/Info.plist"
     info = plistlib.loads(info_path.read_bytes())
     info.update(SUFeedURL="https://raw.githubusercontent.com/JS-banana/lets-do/mac-updates/appcast.xml",
-                SUPublicEDKey=public_key, SUEnableAutomaticChecks=False, SURequireSignedFeed=True,
+                SUPublicEDKey=public_key, SUEnableAutomaticChecks=True, SURequireSignedFeed=True,
                 SUVerifyUpdateBeforeExtraction=True)
     info_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
     return executable

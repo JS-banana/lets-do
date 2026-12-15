@@ -38,6 +38,7 @@ struct TaskTypeface: Equatable, Sendable {
 
     static let preference = "TaskTitleTypeface"
     static let scopePreference = "XiaolaiScope"
+    static let defaultFamily = Family.handwriting
     static let system = TaskTypeface(family: .system)
     let family: Family
     let scope: Scope
@@ -45,6 +46,13 @@ struct TaskTypeface: Equatable, Sendable {
     init(family: Family, scope: Scope = .titles) {
         self.family = family
         self.scope = scope
+    }
+
+    // Record the initial scope once so switching families and relaunching preserves it.
+    // Older installations with a family but no scope keep their titles-only behavior.
+    static func preparePreferences(in defaults: UserDefaults) {
+        guard defaults.object(forKey: preference) == nil, defaults.object(forKey: scopePreference) == nil else { return }
+        defaults.set(Scope.workspace.rawValue, forKey: scopePreference)
     }
 }
 
