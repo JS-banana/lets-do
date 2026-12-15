@@ -5,16 +5,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Let’s Do</title>
     <sparkle:bundleIdentifier>com.panion.letsdo</sparkle:bundleIdentifier>
     <item>
-      <title>Let’s Do v0.5.2</title>
-      <sparkle:version>23</sparkle:version>
-      <sparkle:shortVersionString>0.5.2</sparkle:shortVersionString>
+      <title>Let’s Do v0.5.4</title>
+      <sparkle:version>25</sparkle:version>
+      <sparkle:shortVersionString>0.5.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/JS-banana/lets-do/releases/tag/v0.5.2</link>
-      <description xml:lang="zh">&lt;meta name="color-scheme" content="light dark"&gt;&lt;style&gt;body{font:13px/1.5 -apple-system,sans-serif;margin:12px 16px;overflow-wrap:anywhere}ul{margin:0 0 12px;padding-left:17px}li+li{margin-top:6px}p{font-size:12px;margin:0 0 9px}a{font-size:12px;color:#3755bb;text-decoration:none}a:hover{text-decoration:underline}@media(prefers-color-scheme:dark){a{color:#a8beff}}&lt;/style&gt;&lt;ul&gt;&lt;li&gt;make Simplified Chinese the default README&lt;/li&gt;&lt;/ul&gt;&lt;a href="https://github.com/JS-banana/lets-do/releases/tag/v0.5.2"&gt;完整发行说明&lt;/a&gt;</description>
-      <enclosure url="https://github.com/JS-banana/lets-do/releases/download/v0.5.2/lets-do-0.5.2-macos-universal.zip" length="22037575" type="application/octet-stream" sparkle:edSignature="1UkTsG6hkUtGQE7nwcn1/AtWLr3kSmAF1gPzPYWSrO+/l4XUcFtf/3Zu8I7eQN/rOn9rh9bS6c0NMMlx3Uu2Bw=="></enclosure>
+      <link>https://github.com/JS-banana/lets-do/releases/tag/v0.5.4</link>
+      <description xml:lang="zh">&lt;meta name="color-scheme" content="light dark"&gt;&lt;style&gt;body{font:13px/1.5 -apple-system,sans-serif;margin:12px 16px;overflow-wrap:anywhere}ul{margin:0 0 12px;padding-left:17px}li+li{margin-top:6px}p{font-size:12px;margin:0 0 9px}a{font-size:12px;color:#3755bb;text-decoration:none}a:hover{text-decoration:underline}@media(prefers-color-scheme:dark){a{color:#a8beff}}&lt;/style&gt;&lt;ul&gt;&lt;li&gt;keep the update button visible when the sidebar is hidden (#30)&lt;/li&gt;&lt;/ul&gt;&lt;a href="https://github.com/JS-banana/lets-do/releases/tag/v0.5.4"&gt;完整发行说明&lt;/a&gt;</description>
+      <enclosure url="https://github.com/JS-banana/lets-do/releases/download/v0.5.4/lets-do-0.5.4-macos-universal.zip" length="22125030" type="application/octet-stream" sparkle:edSignature="P12VTAvQzVhlAqXTGI4sy1f0YDaXcS5H+/wisdQLl/UcvWW3/lTbadwbc6lpgzj0a6q1zdvdNqc+LigAuQtCAQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: R+qHnUKeHlBcS4ESnV0+99IEs/74DizoBHKpSbGtXCCO9/DiYjSkS6J+EfcnOVcy5Z4N4U0rKTXnTovZURt1BQ==
-length: 1755
+edSignature: tXlw8d9YxPXIsK1zlZcbqB+yqjYK2fMcb9uY2TGn47xYzUciiQTWWPKB/AipMDq+ePSO3sJyoS364OaMJP/eBQ==
+length: 1776
 -->
