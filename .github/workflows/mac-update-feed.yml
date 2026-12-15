@@ -2,7 +2,7 @@ name: Mac update feed
 
 on:
   release:
-    types: [published, released, edited]
+    types: [released]
   # Release events use the tagged workflow, which older drafts do not contain.
   schedule:
     - cron: '23 * * * *'
