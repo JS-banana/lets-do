@@ -87,9 +87,9 @@ sparkle_tools="$(python3 scripts/sparkle.py)"
 "$sparkle_tools/bin/generate_keys" --account lets-do -p
 ```
 
-**清单同步。** 网页发布后，`Mac update feed` 只处理 GitHub 当前的正式 Latest。它核对四份资产均由 GitHub Actions 上传，以 GitHub 记录的 manifest SHA256 校验下载内容，复核标签、源码和归档，再签署原 ZIP 与清单。写入 `mac-updates/appcast.xml` 前会再次确认 Latest 及其资产。客户端用包内公钥验证清单和 ZIP。两种发布方式都保留已有清单的验签与构建号防回退检查。
+**清单同步。** 网页首次发布正式版或将预发布版转为正式版时，`released` 事件触发 `Mac update feed`。工作流只处理 GitHub 当前的正式 Latest。它核对四份资产均由 GitHub Actions 上传，以 GitHub 记录的 manifest SHA256 校验下载内容，复核标签、源码和归档，再签署原 ZIP 与清单。写入 `mac-updates/appcast.xml` 前会再次确认 Latest 及其资产。客户端用包内公钥验证清单和 ZIP。两种发布方式都保留已有清单的验签与构建号防回退检查。
 
-**旧草稿和重试。** GitHub 从发行标签读取发布事件工作流。早于此功能的草稿（包括 v0.4.5）在网页设为 Latest 后，由 `main` 上每小时一次的检查补同步。需要立即同步或修复失败后重试时，可在 `main` 手动运行 `Mac update feed`，无需填写参数或重新发版。相同候选已同步时只读检查即结束。更换签名密钥需要单独规划已安装用户的迁移。[GitHub 发布事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
+**补同步和重试。** GitHub 从发行标签读取发布事件工作流。若标签中还没有该工作流（如 v0.4.5），或已公开的正式版后来才设为 Latest，由 `main` 上每小时一次的检查补同步。需要立即同步或修复失败后重试时，可在 `main` 手动运行 `Mac update feed`，无需填写参数或重新发版。相同候选已同步时只读检查即结束。更换签名密钥需要单独规划已安装用户的迁移。[GitHub 发布事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
 
 **升级验收。** 在独立 macOS 测试用户中，使用同一测试公钥的两个连续构建。从可写的安装目录打开旧版，记录任务和未提交草稿，通过测试用已签名清单发现新版，点击安装、退出并重开。核对新应用和 Widget 的实际版本、原任务与草稿、Widget 刷新；损坏 ZIP 或错误签名应保留可运行的旧版。测试密钥与正式分发分开，正式清单只推送同一份已验收的候选。
 
