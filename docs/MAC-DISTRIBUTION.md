@@ -8,7 +8,7 @@ MacDistribution 包含主应用和今日、周、月三个 Widget。构建不需
 
 打包器把独立的 `Update.app` 放入主应用的 `Contents/Helpers`。只有助手链接 Sparkle。主应用通过私有管道发起检查，进程结束时管道关闭。助手只更新包含它的宿主应用。[应用内更新与验签](RELEASING.md#mac-应用内更新)
 
-主应用和打包配置都默认开启 `SUEnableAutomaticChecks`，保留显式关闭的选择。助手通过 [Sparkle 的更新提醒委托](https://sparkle-project.org/documentation/gentle-reminders/)处理定期检查。普通新版通过标准输出通知主应用显示侧栏按钮，点击后由 Sparkle 展示同一次更新，结束会话或助手退出时清除提示。用户手动检查和关键更新沿用标准窗口。没有内置助手时隐藏更新入口。
+主应用和打包配置都默认开启 `SUEnableAutomaticChecks`，保留显式关闭的选择。助手通过 [Sparkle 的更新提醒委托](https://sparkle-project.org/documentation/gentle-reminders/)处理定期检查。普通新版通过标准输出通知主应用在工具栏搜索入口左侧显示更新图标，点击后由 Sparkle 展示同一次更新，结束会话或助手退出时清除提示。用户手动检查和关键更新沿用标准窗口。没有内置助手时隐藏更新入口。
 
 助手观察 `canCheckForUpdates`，后台检查期间主应用显示「正在检查…」并禁用手动入口。若忙碌通知与点击同时经过两条管道，助手保留一次手动请求，待 Sparkle 可用时再处理。后台未发现新版时无需等待窗口关闭事件即可恢复入口。
 

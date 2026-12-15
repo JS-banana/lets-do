@@ -38,7 +38,7 @@ The calendar opens on the current month. Choose a week from **待安排** and dr
 
 Drag Let’s Do from the DMG to Applications. This ad hoc signed preview is not notarized. macOS may ask you to [approve the first launch](docs/USAGE.md#安装与首次打开).
 
-Update checks are on by default. Click **查看新版本…** above Settings in the sidebar to review an update before installing it. Use **设置 → 关于** to turn off automatic checks or check manually.
+Update checks are on by default. When a new version is available, click the update icon just left of Search in the toolbar to review it before installing. Use **设置 → 关于** to turn off automatic checks or check manually.
 
 **Before upgrading from 0.4.x**, save open drafts and [export a JSON backup](docs/USAGE.md#备份与恢复) first. Version 0.5 upgrades your library when it opens. Older versions can’t reopen it.
 

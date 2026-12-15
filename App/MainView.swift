@@ -3,6 +3,7 @@ import SwiftUI
 struct MainView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var captureSession: CaptureDraft
+    @EnvironmentObject private var updates: MacUpdates
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskTypeface) private var typeface
     @Environment(\.dismissWindow) private var dismissWindow
@@ -424,6 +425,22 @@ struct MainView: View {
                 .help(description)
                 .accessibilityLabel(description)
                 .accessibilityIdentifier("undoCompletion")
+            }
+        }
+        if updates.updateAvailable {
+            if #available(macOS 26.0, *), model.completionFeedback != nil {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button(updates.checkTitle, systemImage: "arrow.up.circle.fill") { updates.check() }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(AppStyle.accentText(colorScheme))
+                    .disabled(!updates.canCheck)
+                    .help("有新版本，点击查看更新内容")
+                    .accessibilityIdentifier("showAvailableUpdate")
+            }
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
         }
         ToolbarItem(placement: .primaryAction) { macSearchControl }
