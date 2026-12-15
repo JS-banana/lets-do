@@ -10,6 +10,8 @@ MacDistribution 包含主应用和今日、周、月三个 Widget。构建不需
 
 主应用和打包配置都默认开启 `SUEnableAutomaticChecks`，保留显式关闭的选择。助手通过 [Sparkle 的更新提醒委托](https://sparkle-project.org/documentation/gentle-reminders/)处理定期检查。普通新版通过标准输出通知主应用显示侧栏按钮，点击后由 Sparkle 展示同一次更新，结束会话或助手退出时清除提示。用户手动检查和关键更新沿用标准窗口。没有内置助手时隐藏更新入口。
 
+助手观察 `canCheckForUpdates`，后台检查期间主应用显示「正在检查…」并禁用手动入口。若忙碌通知与点击同时经过两条管道，助手保留一次手动请求，待 Sparkle 可用时再处理。后台未发现新版时无需等待窗口关闭事件即可恢复入口。
+
 ad hoc 签名没有 Team ID，Hardened Runtime 默认的库校验会拒绝加载独立签名的 Sparkle。打包时保留 Sparkle 官方签名，只给助手设置库校验例外。macOS 14 的库加载约束将允许的第三方代码限定为固定发行包中两个架构的 Sparkle CDHash，打包器分别检查两个切片的签名约束。主应用和 Widget 沿用各自的权限。[打包脚本](../scripts/package-mac.py) · [Apple 库加载约束说明](https://developer.apple.com/videos/play/wwdc2023/10266/)
 
 ## 覆盖安装后的 Widget 刷新

@@ -12,6 +12,7 @@ final class MacUpdates: ObservableObject {
     private var input: FileHandle?
     private var requestedCheck = false
     @Published private(set) var updateAvailable = false
+    @Published private(set) var canCheck = true
     @Published var automatic: Bool {
         didSet {
             guard automatic != oldValue else { return }
@@ -28,7 +29,10 @@ final class MacUpdates: ObservableObject {
         automatic = defaults.object(forKey: Self.automaticKey) == nil || defaults.bool(forKey: Self.automaticKey)
     }
 
-    var checkTitle: String { updateAvailable ? "查看新版本…" : "检查更新…" }
+    var checkTitle: String {
+        if !canCheck { return "正在检查…" }
+        return updateAvailable ? "查看新版本…" : "检查更新…"
+    }
 
     func startIfEnabled() {
         if automatic && helper?.isRunning != true { send("Y") }
@@ -65,6 +69,7 @@ final class MacUpdates: ObservableObject {
                 guard let self, self.helper === finished else { return }
                 self.input = nil
                 self.helper = nil
+                self.canCheck = true
                 self.updateAvailable = false
                 if self.requestedCheck && finished.terminationStatus != 0 { self.showFailure() }
                 self.requestedCheck = false
@@ -77,13 +82,7 @@ final class MacUpdates: ObservableObject {
             do {
                 for try await event in events.fileHandleForReading.bytes {
                     guard let self, self.helper === process else { return }
-                    switch event {
-                    case UInt8(ascii: "A"): self.updateAvailable = true
-                    case UInt8(ascii: "D"):
-                        self.updateAvailable = false
-                        self.requestedCheck = false
-                    default: break
-                    }
+                    self.receive(event)
                 }
             } catch {
                 // End the helper via stdin if its reminders can no longer reach us.
@@ -93,6 +92,19 @@ final class MacUpdates: ObservableObject {
                 if self.requestedCheck { self.showFailure() }
                 self.requestedCheck = false
             }
+        }
+    }
+
+    // A background check with no update can return to ready without a UI session.
+    func receive(_ event: UInt8) {
+        switch event {
+        case UInt8(ascii: "B"): canCheck = false
+        case UInt8(ascii: "R"): canCheck = true
+        case UInt8(ascii: "A"): updateAvailable = true
+        case UInt8(ascii: "D"):
+            updateAvailable = false
+            requestedCheck = false
+        default: break
         }
     }
 

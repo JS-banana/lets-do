@@ -41,6 +41,7 @@ struct TodoApp: App {
             CommandGroup(after: .appInfo) {
                 if updates.available {
                     Button(updates.checkTitle) { updates.check() }
+                        .disabled(!updates.canCheck)
                     Toggle("自动检查更新", isOn: $updates.automatic)
                 }
             }

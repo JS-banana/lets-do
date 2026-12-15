@@ -44,6 +44,29 @@ final class AboutViewTests: XCTestCase {
     }
 
     @MainActor
+    func testCheckAvailabilityIsIndependentOfUpdateAlertLifetime() {
+        let updates = MacUpdates()
+        XCTAssertTrue(updates.canCheck)
+        updates.receive(UInt8(ascii: "B"))
+        XCTAssertFalse(updates.canCheck)
+        XCTAssertEqual(updates.checkTitle, "正在检查…")
+        // No update or a background network failure has no alert to dismiss.
+        updates.receive(UInt8(ascii: "R"))
+        XCTAssertTrue(updates.canCheck)
+        XCTAssertEqual(updates.checkTitle, "检查更新…")
+
+        updates.receive(UInt8(ascii: "B"))
+        updates.receive(UInt8(ascii: "A"))
+        XCTAssertFalse(updates.canCheck)
+        updates.receive(UInt8(ascii: "R"))
+        XCTAssertTrue(updates.updateAvailable)
+        XCTAssertEqual(updates.checkTitle, "查看新版本…")
+        updates.receive(UInt8(ascii: "D"))
+        XCTAssertFalse(updates.updateAvailable)
+        XCTAssertEqual(updates.checkTitle, "检查更新…")
+    }
+
+    @MainActor
     func testAboutFitsTheSettingsPane() throws {
         let packaged = MacUpdates(executable: try XCTUnwrap(Bundle.main.executableURL))
         XCTAssertTrue(packaged.available)

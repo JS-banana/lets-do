@@ -67,6 +67,7 @@ struct TaskSidebar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(!updates.canCheck)
                 .help("查看更新内容并选择是否安装")
                 .accessibilityIdentifier("showAvailableUpdate")
             }

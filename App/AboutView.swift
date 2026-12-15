@@ -35,6 +35,7 @@ struct AboutView: View {
                         .toggleStyle(.checkbox)
                         .accessibilityIdentifier("automaticUpdates")
                     Button(updates.checkTitle) { updates.check() }
+                        .disabled(!updates.canCheck)
                         .accessibilityIdentifier("checkUpdates")
                 }
                 .padding(.top, 12)
