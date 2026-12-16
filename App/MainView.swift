@@ -108,16 +108,6 @@ struct MainView: View {
         }
     }
 
-    private func collectionEmptyTitle(in page: TaskDestination, matching query: String) -> String {
-        if !query.isEmpty { return "没有找到匹配任务" }
-        switch page {
-        case .completed: return "还没有已完成任务"
-        case .trash: return "回收站是空的"
-        case .todo where showingBookmarks: return "暂无备选任务"
-        default: return "没有待办任务"
-        }
-    }
-
     private var searchPrompt: String {
         if showingBookmarks { return "搜索备选的标题和正文" }
         return destination == .trash ? "搜索回收站" : "搜索任务标题"
@@ -176,17 +166,19 @@ struct MainView: View {
                     let editing = captureInThisWindow || model.selected != nil
                     let width = editing ? min(480, max(344, detail.size.width * 0.42)) :
                         (planningFromWeekList ? 300 : 340)
+                    // The card keeps a gap on both sides, so the list beside it gives up both.
+                    let reserved = width + Self.drawerInset * 2
                     let split = drawerIsOpen && (planningFromWeekList ||
-                        detail.size.width - width >= (destination == .calendar ? 540 : 364))
+                        detail.size.width - reserved >= (destination == .calendar ? 540 : 364))
                     VStack(spacing: 0) {
                         if model.loaded && destination == .calendar && query.isEmpty {
                             macCalendarDateControls.transition(.opacity)
                         }
                         macContent
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.trailing, split ? width : 0)
+                            .padding(.trailing, split ? reserved : 0)
                             .overlay(alignment: .trailing) {
-                                macDrawer(width: min(width, detail.size.width), split: split)
+                                macDrawer(width: min(width, detail.size.width - Self.drawerInset * 2), split: split)
                             }
                             .coordinateSpace(.named("weekTaskBoard"))
                     }
@@ -309,8 +301,13 @@ struct MainView: View {
         .accessibilityIdentifier("showWeekPending")
     }
 
+    /// The drawer floats as a card this far from the window's trailing and bottom edges.
+    private static let drawerInset: CGFloat = 10
+
     private func macDrawer(width: CGFloat, split: Bool) -> some View {
-        ZStack(alignment: .trailing) {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let dark = colorScheme == .dark
+        return ZStack(alignment: .trailing) {
             if drawerIsOpen {
                 Group {
                     if captureInThisWindow {
@@ -326,13 +323,17 @@ struct MainView: View {
                 }
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
-                .background {
-                    theme.surface(colorScheme)
-                        .shadow(color: .black.opacity(split ? 0 : 0.13), radius: 12, x: -4, y: 0)
+                .background(theme.surface(colorScheme))
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(dark ? Color.white.opacity(0.11) : Color.primary.opacity(0.095), lineWidth: 0.75)
+                        .allowsHitTesting(false)
                 }
-                .overlay(alignment: .leading) {
-                    Color(nsColor: .separatorColor).frame(width: 0.5).allowsHitTesting(false)
-                }
+                // A card over the list casts a deeper shadow than one beside it.
+                .shadow(color: .black.opacity(dark ? (split ? 0.26 : 0.4) : (split ? 0.06 : 0.14)),
+                        radius: split ? 10 : 18, y: split ? 2 : 5)
+                .padding(.top, 2)
+                .padding([.trailing, .bottom], Self.drawerInset)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("workspaceDrawer")
                 .transition(AppMotion.slide(from: .trailing, reduceMotion))
@@ -356,16 +357,17 @@ struct MainView: View {
         let monday = day.weekStart ?? day
         let title: String
         let tasks: [TaskSnapshot]
-        let emptyTitle: String
+        let empty: (symbol: String, title: String, message: String)
         switch drawer {
         case .day:
             title = AppStyle.dayLabel(day) + " · " + AppStyle.weekdayLabel(day)
             tasks = model.scheduled(on: day)
-            emptyTitle = "这一天没有安排"
+            empty = ("calendar", "这一天还空着", "需要时可以直接添加。")
         case .week(let list):
             title = list.title
             tasks = list.tasks(from: model.active, weekStart: monday, timeZone: .current)
-            emptyTitle = list == .pending ? "这一周没有待安排任务" : "此前各周没有未完成任务"
+            empty = list == .pending ? ("tray", "这一周都安排好了", "还没定到某天的任务会出现在这里。")
+                                     : ("checkmark.circle", "此前各周都清空了", "之前没做完的任务会出现在这里。")
         }
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -387,10 +389,10 @@ struct MainView: View {
             WorkspaceScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if tasks.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(emptyTitle).foregroundStyle(.secondary)
+                        EmptyState(symbol: empty.symbol, title: empty.title, message: empty.message, compact: true) {
                             calendarAgendaAddAction(drawer, day: day)
-                        }.padding(.vertical, 18)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 28)
                     }
                     ForEach(tasks) { task in
                         if drawer == .day {
@@ -513,7 +515,7 @@ struct MainView: View {
                 plannerContent.frame(maxHeight: .infinity)
             } else {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    macTaskCollection(today: Day(date: context.date, timeZone: .current))
+                    macTaskCollection(now: context.date)
                 }
                 .id(contentPage)
                 .transition(.opacity)
@@ -626,8 +628,15 @@ struct MainView: View {
         }
     }
 
-    private func macTaskCollection(today: Day) -> some View {
+    private func macTaskCollection(now: Date) -> some View {
+        let today = Day(date: now, timeZone: .current)
         let tasks = collection(in: destination, matching: query)
+        // Today and Todo group their rows; other pages and search results list them flat.
+        let sectioned = query.isEmpty && destination.hasQuickEntry
+        let items = sectioned ? tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) } : []
+        let overview = sectioned && destination == .today ? TodayTasks(items, on: today, timeZone: .current) : nil
+        let groups = sectioned && destination == .todo ? TodoSections(items, on: today, timeZone: .current).groups : []
+        let isEmpty = overview.map { $0.scheduled.isEmpty && $0.earlier.isEmpty } ?? (sectioned ? groups.isEmpty : tasks.isEmpty)
         return VStack(spacing: 0) {
             collectionHeader(today: today, tasks: tasks)
                 .padding(.horizontal, 6)
@@ -636,61 +645,104 @@ struct MainView: View {
                 .frame(maxWidth: .infinity)
 
             ZStack {
-                WorkspaceScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if query.isEmpty && destination.hasQuickEntry {
-                            let items = tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) }
-                            if destination == .today {
-                                todaySections(items, on: today)
-                            } else {
-                                let groups = TodoSections(items, on: today, timeZone: .current).groups
-                                if groups.isEmpty { macCollectionEmpty }
-                                ForEach(groups) { section in
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        sectionHeader(section.group.title, count: section.items.count)
-                                            .padding(.leading, 6)
-                                        taskRows(section.items, on: today, showSchedule: section.group != .unscheduled)
+                if isEmpty {
+                    // Center the illustration a little above the middle of what is visible.
+                    GeometryReader { space in
+                        collectionEmpty(now: now, finishedToday: overview?.finishedToday.count ?? 0)
+                            .frame(width: space.size.width)
+                            .position(x: space.size.width / 2, y: space.size.height * 0.4)
+                    }
+                    .id(todoFilter)
+                    .transition(.opacity)
+                } else {
+                    WorkspaceScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if sectioned {
+                                if let overview {
+                                    todaySections(overview, on: today)
+                                } else {
+                                    ForEach(groups) { section in
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            sectionHeader(section.group.title, count: section.items.count)
+                                                .padding(.leading, 6)
+                                            taskRows(section.items, on: today, showSchedule: section.group != .unscheduled)
+                                        }
+                                        .transition(.opacity)
+                                        .accessibilityIdentifier("todoSection-\(section.group)")
                                     }
-                                    .transition(.opacity)
-                                    .accessibilityIdentifier("todoSection-\(section.group)")
                                 }
-                            }
-                        } else if tasks.isEmpty {
-                            macCollectionEmpty
-                        } else {
-                            LazyVStack(spacing: 0) {
-                                ForEach(tasks) { task in
-                                    macTaskRow(task, today: today, showSchedule: task.schedule != .none)
+                            } else {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(tasks) { task in
+                                        macTaskRow(task, today: today, showSchedule: task.schedule != .none)
+                                    }
                                 }
                             }
                         }
+                        .frame(maxWidth: 880, alignment: .leading)
+                        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: 880, alignment: .leading)
-                    .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
-                    .frame(maxWidth: .infinity)
+                    .id(todoFilter)
+                    .transition(.opacity)
                 }
-                .id(todoFilter)
-                .transition(.opacity)
             }
             .animation(AppMotion.state(reduceMotion), value: todoFilter)
+            .animation(AppMotion.state(reduceMotion), value: isEmpty)
         }
         .accessibilityIdentifier(query.isEmpty ? "collection-\(destination)" : "searchResults")
     }
 
-    private var macCollectionEmpty: some View {
-        VStack(spacing: 8) {
-            Image(systemName: query.isEmpty ? (showingBookmarks ? "bookmark" : destination.symbol) : "magnifyingglass")
-                .font(.system(size: 26, weight: .light)).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(collectionEmptyTitle(in: destination, matching: query)).font(typeface.navigation(size: 13, weight: .semibold))
-            if !query.isEmpty {
-                Text(showingBookmarks ? "试试正文里提到的关键词。" : "试试更短的标题关键词。").foregroundStyle(.secondary)
-            } else if showingBookmarks {
-                Text("在下方添加，或切回「全部」给任务加书签。")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            } else if destination == .todo {
-                Text("在下方记下一件事，按回车添加。").foregroundStyle(.secondary)
+    @ViewBuilder
+    private func collectionEmpty(now: Date, finishedToday: Int) -> some View {
+        if !query.isEmpty {
+            EmptyState(symbol: "magnifyingglass", motion: .swing, title: "没有找到匹配的任务",
+                       message: showingBookmarks ? "试试正文里提到的关键词。" : "试试更短的标题关键词。") {
+                Button("清除搜索") {
+                    search = ""
+                    macSearchFocused = true
+                }
+                .accessibilityIdentifier("clearSearch")
             }
-        }.frame(maxWidth: .infinity).padding(.vertical, 64)
+        } else {
+            switch destination {
+            case .today where finishedToday > 0:
+                let evening = Calendar.current.component(.hour, from: now) >= 17
+                // Counts tasks planned for today that are done, wherever they were completed.
+                EmptyState(symbol: "checkmark.circle", title: evening ? "今天可以收工了" : "今天的事都做完了",
+                           message: evening ? "今天安排的 \(finishedToday) 件事都完成了，好好休息。"
+                                            : "今天安排的 \(finishedToday) 件事都完成了。还有余力，就在下方再记一件。",
+                           sparkles: true)
+            case .today:
+                EmptyState(symbol: "sun.max", motion: .breathe, title: "\(Self.greeting(at: now))，今天还空着",
+                           message: "在下方写下一件事，按回车安排到今天。")
+            case .todo where showingBookmarks:
+                EmptyState(symbol: "bookmark", motion: .drop, title: "还没有备选",
+                           message: "在下方添加，或给待办里的任务加书签。") {
+                    Button("查看全部") { todoFilterSelection.wrappedValue = .all }
+                        .accessibilityIdentifier("showAllTodo")
+                }
+            case .todo:
+                EmptyState(symbol: "list.bullet", title: "待办都清空了", message: "在下方记下一件事，按回车添加。")
+            case .completed:
+                EmptyState(symbol: "checkmark.circle", title: "还没有完成的任务", message: "做完的事会在这里慢慢攒起来。")
+            case .trash:
+                EmptyState(symbol: "trash", motion: .wiggle, title: "这里很干净",
+                           message: "移入回收站的任务会留在这里，右键可以恢复。")
+            case .calendar:
+                EmptyView()
+            }
+        }
+    }
+
+    private static func greeting(at date: Date) -> String {
+        switch Calendar.current.component(.hour, from: date) {
+        case 5..<11: "早上好"
+        case 11..<13: "中午好"
+        case 13..<18: "下午好"
+        case 18..<23: "晚上好"
+        default: "夜深了"
+        }
     }
 
     private func taskRows(_ items: [ListItem], on day: Day, showSchedule: Bool) -> some View {
@@ -757,20 +809,7 @@ struct MainView: View {
     }
 
     @ViewBuilder
-    private func todaySections(_ items: [ListItem], on today: Day) -> some View {
-        let overview = TodayTasks(items, on: today, timeZone: .current)
-        if overview.scheduled.isEmpty && overview.earlier.isEmpty {
-            let done = !overview.finishedToday.isEmpty
-            VStack(spacing: 9) {
-                Image(systemName: done ? "checkmark.circle" : "sun.max")
-                    .font(.system(size: 30, weight: .light)).foregroundStyle(theme.accentText(colorScheme))
-                    .accessibilityHidden(true)
-                Text(done ? "今天的任务都完成了" : "今天还没有安排").font(typeface.navigation(size: 13, weight: .semibold))
-                if !done { Text("在下方输入任务，按回车安排到今天。").foregroundStyle(.secondary) }
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 64)
-            .transition(.opacity)
-        }
+    private func todaySections(_ overview: TodayTasks<ListItem>, on today: Day) -> some View {
         if !overview.scheduled.isEmpty {
             taskRows(overview.scheduled, on: today, showSchedule: false)
                 .transition(.opacity)

@@ -18,15 +18,17 @@ struct AppearanceSettings: View {
             )
             .padding(.horizontal, 20).padding(.top, 18)
             Form {
-                Section {
+                Section("外观") {
                     choice("显示模式", id: "appearanceMode", selection: $appearance,
                            options: [("跟随系统", .system), ("浅色", .light), ("深色", .dark)])
-                    LabeledContent("主题") {
+                    row("主题") {
                         ThemeSwatchPicker(selection: $theme)
                             .frame(width: 390, height: 28)
                     }
                     choice("画布", id: "canvasBackdrop", selection: $backdrop,
                            options: CanvasBackdrop.allCases.map { ($0.label, $0) })
+                }
+                Section {
                     choice("字体", id: "taskFontFamily", selection: $fontFamily,
                            options: [("系统字体", .system), ("手写体", .handwriting)],
                            unavailable: available ? nil : .handwriting)
@@ -34,6 +36,8 @@ struct AppearanceSettings: View {
                         choice("应用范围", id: "handwritingScope", selection: $fontScope,
                                options: TaskTypeface.Scope.allCases.map { ($0.label, $0) })
                     }
+                } header: {
+                    Text("字体")
                 } footer: {
                     Text(hint).fixedSize(horizontal: false, vertical: true)
                 }
@@ -53,11 +57,19 @@ struct AppearanceSettings: View {
 
     private func choice<Value: Hashable>(_ title: String, id: String, selection: Binding<Value>,
                                          options: [(String, Value)], unavailable: Value? = nil) -> some View {
-        LabeledContent(title) {
+        row(title) {
             AppearanceSegments(title: title, id: id, selection: selection,
-                               options: options, unavailable: unavailable,
-                               accentColor: theme.nsAccentColor)
-                .frame(width: 390, height: 24)
+                               options: options, unavailable: unavailable, theme: theme)
+                .frame(width: 390)
+        }
+    }
+
+    /// The custom controls have no text baseline for `LabeledContent`, so center each row.
+    private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 12)
+            control()
         }
     }
 }
@@ -108,13 +120,9 @@ private struct ThemeSwatchButton: View {
                     .foregroundStyle(selected ? accent : Color.primary)
             }
             .frame(maxWidth: .infinity, minHeight: 28)
-            .background(
-                shape.fill(selected ? option.accent.opacity(scheme == .dark ? 0.22 : 0.12)
-                                    : Color.primary.opacity(hovered ? 0.05 : 0.025))
-            )
+            .background(shape.fill(Color.primary.opacity(hovered && !selected ? 0.05 : 0)))
             .overlay {
-                shape.strokeBorder(selected ? accent.opacity(0.75) : Color(nsColor: .separatorColor).opacity(0.6),
-                                   lineWidth: selected ? 1.25 : 0.5)
+                if selected { shape.strokeBorder(accent.opacity(0.8), lineWidth: 1.25) }
             }
             .contentShape(shape)
         }
@@ -126,48 +134,61 @@ private struct ThemeSwatchButton: View {
     }
 }
 
-/// A grouped macOS Form sizes a SwiftUI segmented picker to its labels. Use the
-/// native control's equal distribution to keep the rows on the same grid.
-private struct AppearanceSegments<Value: Hashable>: NSViewRepresentable {
+/// Equal-width segments whose selection is a light theme tint with theme-colored text, so the
+/// page does not stack several solid accent blocks. A grouped Form would size a SwiftUI
+/// segmented picker to its labels.
+private struct AppearanceSegments<Value: Hashable>: View {
     let title: String
     let id: String
     @Binding var selection: Value
     let options: [(String, Value)]
     let unavailable: Value?
-    let accentColor: NSColor
+    let theme: AppTheme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var selectionSpace
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(labels: options.map(\.0), trackingMode: .selectOne,
-                                         target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        control.segmentDistribution = .fillEqually
-        control.selectedSegmentBezelColor = accentColor
-        control.setAccessibilityLabel(title)
-        control.setAccessibilityIdentifier(id)
-        return control
+    /// The light accents on their own tint fall short of 4.5:1 for 12.5 pt text, so darken them a little.
+    private var selectedText: Color {
+        guard scheme != .dark, let darker = NSColor(theme.accent).blended(withFraction: 0.25, of: .black) else {
+            return theme.accentText(scheme)
+        }
+        return Color(nsColor: darker)
     }
 
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        context.coordinator.parent = self
-        control.selectedSegmentBezelColor = accentColor
-        for (index, option) in options.enumerated() {
-            control.setEnabled(option.1 != unavailable, forSegment: index)
-            if option.1 == selection { control.selectedSegment = index }
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { index in
+                let (label, value) = options[index]
+                let selected = value == selection
+                Button {
+                    withAnimation(AppMotion.state(reduceMotion)) { selection = value }
+                } label: {
+                    Text(label)
+                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? selectedText : Color.primary)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                        .background {
+                            if selected {
+                                shape.fill(theme.accent.opacity(scheme == .dark ? 0.26 : 0.13))
+                                    .matchedGeometryEffect(id: reduceMotion ? "selection-\(index)" : "selection",
+                                                           in: selectionSpace)
+                            }
+                        }
+                        .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .disabled(value == unavailable)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var parent: AppearanceSegments
-
-        init(_ parent: AppearanceSegments) { self.parent = parent }
-
-        @objc func changed(_ sender: NSSegmentedControl) {
-            let index = sender.selectedSegment
-            guard parent.options.indices.contains(index), sender.isEnabled(forSegment: index) else { return }
-            parent.selection = parent.options[index].1
-        }
+        .padding(2)
+        .background(Color.primary.opacity(scheme == .dark ? 0.07 : 0.045),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
     }
 }
 
