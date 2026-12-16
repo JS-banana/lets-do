@@ -32,7 +32,7 @@ The calendar opens on the current month. Choose a week from **待安排** and dr
 
 - **On your desktop**, preview sample tasks in the widget gallery before adding Today, Week or Month. Open Let’s Do after an update to refresh your [desktop widgets](docs/USAGE.md#添加桌面小组件).
 - **On your phone**, [connect Apple Reminders](docs/USAGE.md#与手机上的提醒事项配合) to add and complete tasks. Your Mac remembers the list. If macOS asks again after an update, allow access to resume syncing.
-- **On this Mac**, titles, notes and navigation default to [Handwriting](docs/USAGE.md#外观和字体). Adjust its scope or switch to the system font in **设置 → 外观**. Your library stays local and can be exported as JSON.
+- **On this Mac**, titles, notes and navigation default to [Handwriting](docs/USAGE.md#外观和字体). Switch color themes, canvas backdrop styles, font scope, or the system font in **设置 → 外观**. Your library stays local and can be exported as JSON.
 
 ## Get started
 

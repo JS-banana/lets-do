@@ -33,16 +33,34 @@ struct MacReminderImportEntry: View {
 /// A paused or blocked sync is otherwise visible only inside Settings, so the settings entry carries it.
 struct MacReminderSettingsHint: View {
     @ObservedObject var reminders: MacReminders
+    var open: () -> Void = {}
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered = false
 
     var body: some View {
         if let issue = reminders.syncAttention {
-            Label {
-                Text(issue)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Button(action: open) {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                    Text(issue)
+                        .font(.caption)
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule().fill(Color.orange.opacity(colorScheme == .dark ? (hovered ? 0.22 : 0.16) : (hovered ? 0.16 : 0.11)))
+                )
+                .contentShape(Capsule())
             }
-            .font(.callout)
-            .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .help(issue)
+            .accessibilityLabel(issue)
             .accessibilityIdentifier("reminderSyncAttention")
         }
     }

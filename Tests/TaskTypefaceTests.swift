@@ -109,4 +109,20 @@ final class TaskTypefaceTests: XCTestCase {
         XCTAssertEqual(bold, ["海边"])
         XCTAssertEqual(note.formatting?.bold, [.init(location: 2, length: 2)])
     }
+
+    @MainActor
+    func testSingleLineOpticalOffsetAppliesOnlyToHandwriting() {
+        let handwriting = TaskTypeface(family: .handwriting, scope: .workspace)
+        XCTAssertGreaterThan(handwriting.singleLineOpticalOffset(size: 14.5), 0)
+        XCTAssertEqual(TaskTypeface.system.singleLineOpticalOffset(size: 14.5), 0)
+    }
+
+    func testThemesAndBackdropsHaveStableDefaultsAndDistinctLabels() {
+        XCTAssertEqual(AppTheme.defaultTheme, .indigo)
+        XCTAssertEqual(CanvasBackdrop.defaultBackdrop, .glow)
+        XCTAssertEqual(Set(AppTheme.allCases.map(\.label)).count, AppTheme.allCases.count)
+        XCTAssertEqual(Set(CanvasBackdrop.allCases.map(\.label)).count, CanvasBackdrop.allCases.count)
+        XCTAssertEqual(AppTheme.allCases.count, 5)
+        XCTAssertEqual(CanvasBackdrop.allCases.count, 3)
+    }
 }

@@ -2,6 +2,14 @@
 
 记录影响使用和升级的变化。安装包、发布日期与各版实测范围见 [GitHub Releases](https://github.com/JS-banana/lets-do/releases)。
 
+## 0.5.6
+
+- 在「设置 → 外观」选择配色主题（默认、暖纸、松雾、暮霞、石墨）和画布点缀（纯净、柔光、点阵）。侧栏、日历、按钮和输入框跟随主题，桌面小组件保持默认配色。
+- 底部输入框在聚焦、悬停和添加成功时有过渡动画，安排提示移到输入框上方。系统开启「减少动态效果」时，动画会相应减弱。
+- 侧栏底部只保留设置图标。提醒事项同步需要处理时，图标带橙点，旁边显示提示，点提示可打开设置。
+
+Pick a color theme and canvas backdrop in Settings → Appearance. The quick entry bar now responds with smooth transitions.
+
 ## 0.5.1
 
 - 在「设置 → 外观」选用内置手写体，中英文自动搭配，无需另装。

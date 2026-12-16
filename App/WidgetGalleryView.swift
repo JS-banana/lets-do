@@ -6,6 +6,7 @@ struct WidgetGalleryView: View {
     let open: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @State private var mode = CalendarWidgetMode.today
     @State private var family = WidgetFamily.systemMedium
 
@@ -22,7 +23,7 @@ struct WidgetGalleryView: View {
                     Text("今天").tag(CalendarWidgetMode.today)
                     Text("本周计划").tag(CalendarWidgetMode.week)
                     Text("月历总览").tag(CalendarWidgetMode.month)
-                }.labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent).fixedSize()
+                }.labelsHidden().pickerStyle(.segmented).tint(theme.accent).fixedSize()
                 Spacer(minLength: 16)
                 Text("尺寸").fixedSize()
                 Picker("尺寸", selection: $family) {
@@ -32,7 +33,7 @@ struct WidgetGalleryView: View {
                         Text("大号").tag(WidgetFamily.systemLarge)
                         Text("宽版").tag(WidgetFamily.systemExtraLarge)
                     }
-                }.labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent).fixedSize()
+                }.labelsHidden().pickerStyle(.segmented).tint(theme.accent).fixedSize()
             }
             WidgetCalendarView(date: Date(), tasks: model.active.map(CalendarTask.init(widgetTask:)), mode: mode, family: family,
                message: model.unreadableTasks > 0 ? "\(model.unreadableTasks) 条任务暂不可读" : "",
@@ -45,8 +46,8 @@ struct WidgetGalleryView: View {
             Text("这里仅预览布局，点圆圈不会完成任务。点任务标题可打开详情。").font(.callout).foregroundStyle(.secondary)
         }
         .padding(24).frame(width: 768)
-        .background(AppStyle.canvas(colorScheme))
-        .tint(AppStyle.accentText(colorScheme))
+        .background(theme.canvas(colorScheme))
+        .tint(theme.accentText(colorScheme))
         .onChange(of: mode) { _, value in
             switch value {
             case .today: if family != .systemSmall { family = .systemMedium }

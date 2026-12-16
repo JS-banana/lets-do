@@ -82,15 +82,16 @@ private struct NoteFormatButton: View {
     let selected: Bool
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: command.rawValue)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(selected ? AppStyle.accentText(colorScheme) : Color.primary.opacity(0.76))
+                .foregroundStyle(selected ? theme.accentText(colorScheme) : Color.primary.opacity(0.76))
                 .frame(width: 28, height: 28)
-                .background(selected ? AppStyle.accentText(colorScheme).opacity(0.12) :
+                .background(selected ? theme.accentText(colorScheme).opacity(0.12) :
                                 Color.primary.opacity(hovered ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }

@@ -100,8 +100,8 @@ struct MacCalendarDayBackground: View {
     let hover: (Bool) -> Void
     let create: () -> Void
 
-    static func highlight(in colorScheme: ColorScheme) -> Color {
-        AppStyle.accent.opacity(colorScheme == .dark ? 0.17 : 0.085)
+    static func highlight(in colorScheme: ColorScheme, theme: AppTheme = .defaultTheme) -> Color {
+        theme.accent.opacity(colorScheme == .dark ? 0.17 : 0.085)
     }
 
     var body: some View {

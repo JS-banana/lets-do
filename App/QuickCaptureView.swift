@@ -47,6 +47,7 @@ struct CaptureSheet: View {
     let save: () -> Void
     var embedded = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @State private var showingDate = false
     @StateObject private var editor = TaskWritingEditorController()
 
@@ -86,8 +87,8 @@ struct CaptureSheet: View {
                               datePresented: showingDate, controller: editor, create: save,
                               canCreate: loaded && draft.content.hasTitle && draft.plan.error == nil)
         }
-        .background(AppStyle.surface(colorScheme))
-        .tint(AppStyle.accentText(colorScheme))
+        .background(theme.surface(colorScheme))
+        .tint(theme.accentText(colorScheme))
         .environment(\.locale, Locale(identifier: "zh_CN"))
         .background(InspectorDismissal(enabled: !showingDate, dismiss: close))
         .frame(minWidth: embedded ? 0 : 380, maxWidth: embedded ? .infinity : 520,
