@@ -13,7 +13,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/bookmarks.png">
-  <img src="docs/images/readme/writing.png" alt="清单和任务详情并排显示，右侧是骑行短片的开场构思和补拍清单">
+  <img src="docs/images/readme/writing.png" alt="今天的任务清单旁浮着一张详情卡片，写着骑行短片的开场构思和补拍清单">
 </picture>
 
 <p align="center"><sub><a href="docs/images/readme/writing.png">浅色 · 今天</a>　/　<a href="docs/images/readme/bookmarks.png">深色 · 备选</a>　·　Mac 实拍，使用示例任务和内置手写体</sub></p>
@@ -26,7 +26,7 @@ Let’s Do 运行时，在任意应用按 `⌃⌥N`。第一行写标题，回�
 
 ## 先看整个月，再安排这一周
 
-![十二月的月历，显示跨天拍摄、已完成任务和四项还没定到具体日期的周计划](docs/images/readme/month.png)
+![暖纸主题下的十二月月历，显示跨天拍摄、已完成任务和四项还没定到具体日期的周计划](docs/images/readme/month.png)
 
 打开日历先看当月。点「待安排」选一周，把任务拖到具体某天。「今天」也会列出之前没做完的事。勾选后任务行淡出，点工具栏的「撤销」可以找回来。
 

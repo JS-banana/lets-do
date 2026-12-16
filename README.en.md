@@ -13,7 +13,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/bookmarks.png">
-  <img src="docs/images/readme/writing.png" alt="A task list beside the opening scene and shot list for a cycling film">
+  <img src="docs/images/readme/writing.png" alt="Today’s task list with a floating detail card holding the opening scene and shot list for a cycling film">
 </picture>
 
 <p align="center"><sub><a href="docs/images/readme/writing.png">Today in light mode</a> · <a href="docs/images/readme/bookmarks.png">Bookmarks in dark mode</a> · Sample tasks in the built-in handwriting style</sub></p>
@@ -26,7 +26,7 @@ Bookmark an idea to find it under **待办 → 备选**. Search the title or a l
 
 ## Plan a week in the context of the month
 
-![December in the monthly calendar, showing multi-day projects, completed tasks and four tasks awaiting a day](docs/images/readme/month.png)
+![December in the monthly calendar with the 暖纸 (Warm Paper) theme, showing multi-day projects, completed tasks and four tasks awaiting a day](docs/images/readme/month.png)
 
 The calendar opens on the current month. Choose a week from **待安排** and drag a task onto a day. Today keeps earlier unfinished tasks in view. When you check one off, you can undo it from the toolbar.
 

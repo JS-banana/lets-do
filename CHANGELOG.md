@@ -2,15 +2,17 @@
 
 记录影响使用和升级的变化。安装包、发布日期与各版实测范围见 [GitHub Releases](https://github.com/JS-banana/lets-do/releases)。
 
-## 0.5.6
+## 0.5.10
 
-- 在「设置 → 外观」选择配色主题（默认、暖纸、松雾、暮霞、石墨）和画布（纯净、质感、点阵）。每个主题自带一种质感，例如暖纸的纸纹、松雾的薄雾和石墨的细颗粒。侧栏、日历、按钮和输入框跟随主题，浅色模式下日历格、详情和输入框的底色也带上主题色调；桌面小组件保持默认配色。
+- 在「设置 → 外观」选择配色主题（默认、暖纸、松雾、暮霞、石墨）和画布（纯净、质感、点阵）。每个主题自带一种质感，例如暖纸的纸纹、松雾的薄雾和石墨的细颗粒。侧栏、日历、按钮和输入框跟随主题，浅色模式下日历格、详情和输入框的底色也带上主题色调，主题色文字略深一些，更容易看清；桌面小组件保持默认配色。
 - 底部输入框在聚焦、悬停和添加成功时有过渡动画，安排提示移到输入框上方。系统开启「减少动态效果」时，动画会相应减弱。
 - 侧栏底部只保留设置图标。提醒事项同步需要处理时，图标带橙点，旁边显示提示，点提示可打开设置。
 - 切换页面、翻月翻周和打开任务详情时有过渡：侧栏选中项滑到新位置，内容淡入淡出，详情从右侧滑入。侧栏文字和图标加大。系统开启「减少动态效果」时，移动类过渡直接完成。
 - 任务详情、新建和日历清单改为浮在窗口右侧的圆角卡片。空页面换上随主题变色的小插图和一句说明，搜索无结果时可以直接清除搜索。「设置 → 外观」分为外观和字体两组，选中项改用淡色底，不再是大块实心色。
 
-Pick a color theme in Settings → Appearance; each theme brings its own canvas texture. The quick entry bar, page changes, calendar paging and task details now move with smooth transitions. Details open in a floating card, and empty pages are friendlier.
+从 0.4.x 升级前，请先保存草稿并导出备份。升级后的任务库无法用旧版打开。
+
+Pick a color theme in Settings → Appearance; each theme brings its own canvas texture and tints the cards and calendar. The quick entry bar, page changes, calendar paging and task details now move with smooth transitions. Details open in a floating card, and empty pages are friendlier. If you’re upgrading from 0.4.x, save drafts and export a backup first.
 
 ## 0.5.1
 
