@@ -495,7 +495,6 @@ struct MainView: View {
         search = ""
     }
 
-    @ViewBuilder
     /// Changing pages, or entering and leaving search, crossfades the whole content area.
     private var contentPage: String {
         "\(model.loaded)-\(destination)-\(query.isEmpty)"
