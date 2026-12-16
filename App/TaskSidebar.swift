@@ -86,8 +86,9 @@ private struct SidebarRow: View {
             .background {
                 shape.fill(Color.primary.opacity(hovered && !selected ? 0.05 : 0))
                 if selected {
+                    // With Reduce Motion each row keeps its own highlight, which fades in place.
                     shape.fill(theme.accent.opacity(colorScheme == .dark ? 0.26 : 0.14))
-                        .matchedGeometryEffect(id: "selection", in: selection)
+                        .matchedGeometryEffect(id: reduceMotion ? "selection-\(item)" : "selection", in: selection)
                 }
             }
             .contentShape(shape)

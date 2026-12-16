@@ -190,8 +190,10 @@ struct MainView: View {
                             }
                             .coordinateSpace(.named("weekTaskBoard"))
                     }
-                    // The drawer and the content beside it resize in one animation.
+                    // The drawer and the content beside it resize in one animation, including when
+                    // a calendar list gives way to the wider editor.
                     .animation(AppMotion.layout(reduceMotion), value: drawerIsOpen)
+                    .animation(AppMotion.layout(reduceMotion), value: editing)
                     .animation(AppMotion.state(reduceMotion), value: contentPage)
                 }
                 .background {
