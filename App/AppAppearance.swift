@@ -83,18 +83,20 @@ enum AppTheme: String, CaseIterable, Equatable, Sendable {
         }
     }
 
+    /// Cards, calendar cells and the quick entry bar. Light surfaces sit between the canvas and
+    /// white and keep a little of the theme's tint, so they read as paper rather than bare white.
     func surface(_ scheme: ColorScheme) -> Color {
         switch (self, scheme) {
         case (.indigo, .dark): Color(red: 0.130, green: 0.140, blue: 0.170)
-        case (.indigo, _): .white
+        case (.indigo, _): Color(red: 0.990, green: 0.990, blue: 0.998)
         case (.warmPaper, .dark): Color(red: 0.158, green: 0.146, blue: 0.136)
-        case (.warmPaper, _): Color(red: 0.998, green: 0.993, blue: 0.985)
+        case (.warmPaper, _): Color(red: 0.993, green: 0.982, blue: 0.962)
         case (.pine, .dark): Color(red: 0.125, green: 0.153, blue: 0.149)
-        case (.pine, _): Color(red: 0.994, green: 0.999, blue: 0.997)
+        case (.pine, _): Color(red: 0.980, green: 0.992, blue: 0.987)
         case (.dusk, .dark): Color(red: 0.156, green: 0.136, blue: 0.149)
-        case (.dusk, _): Color(red: 0.999, green: 0.994, blue: 0.997)
+        case (.dusk, _): Color(red: 0.995, green: 0.982, blue: 0.987)
         case (.slate, .dark): Color(red: 0.136, green: 0.144, blue: 0.158)
-        case (.slate, _): Color(red: 0.996, green: 0.997, blue: 0.999)
+        case (.slate, _): Color(red: 0.982, green: 0.986, blue: 0.993)
         }
     }
 
