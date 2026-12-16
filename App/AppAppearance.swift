@@ -57,8 +57,13 @@ enum AppTheme: String, CaseIterable, Equatable, Sendable {
         return accent
     }
 
+    /// Accent-colored text and tints. In light mode the accent is darkened by a fifth so text stays
+    /// above 4.5:1 even on the accent's own hover and selection tint (up to about 14%).
     func accentText(_ scheme: ColorScheme) -> Color {
-        guard scheme == .dark else { return accent }
+        guard scheme == .dark else {
+            guard let darker = NSColor(accent).blended(withFraction: 0.2, of: .black) else { return accent }
+            return Color(nsColor: darker)
+        }
         switch self {
         case .indigo: return Color(red: 0.70, green: 0.66, blue: 1.0)
         case .warmPaper: return Color(red: 0.94, green: 0.64, blue: 0.45)
