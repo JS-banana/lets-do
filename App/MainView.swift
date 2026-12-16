@@ -179,7 +179,9 @@ struct MainView: View {
                     let split = drawerIsOpen && (planningFromWeekList ||
                         detail.size.width - width >= (destination == .calendar ? 540 : 364))
                     VStack(spacing: 0) {
-                        if model.loaded && destination == .calendar && query.isEmpty { macCalendarDateControls }
+                        if model.loaded && destination == .calendar && query.isEmpty {
+                            macCalendarDateControls.transition(.opacity)
+                        }
                         macContent
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(.trailing, split ? width : 0)
@@ -188,6 +190,9 @@ struct MainView: View {
                             }
                             .coordinateSpace(.named("weekTaskBoard"))
                     }
+                    // The drawer and the content beside it resize in one animation.
+                    .animation(AppMotion.layout(reduceMotion), value: drawerIsOpen)
+                    .animation(AppMotion.state(reduceMotion), value: contentPage)
                 }
                 .background {
                     WorkspaceCanvasBackground(theme: theme, backdrop: backdrop)
@@ -328,13 +333,12 @@ struct MainView: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("workspaceDrawer")
-                .transition(split ? .opacity : AppMotion.slide(from: .trailing, reduceMotion))
+                .transition(AppMotion.slide(from: .trailing, reduceMotion))
                 .zIndex(1)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .clipped()
-        .animation(AppMotion.layout(reduceMotion), value: drawerIsOpen)
     }
 
     private func closeCaptureDrawer() -> Bool {
@@ -492,8 +496,13 @@ struct MainView: View {
     }
 
     @ViewBuilder
+    /// Changing pages, or entering and leaving search, crossfades the whole content area.
+    private var contentPage: String {
+        "\(model.loaded)-\(destination)-\(query.isEmpty)"
+    }
+
     private var macContent: some View {
-        Group {
+        ZStack {
             if !model.loaded {
                 VStack(spacing: 14) {
                     Text(model.status).foregroundStyle(.secondary)
@@ -505,6 +514,8 @@ struct MainView: View {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     macTaskCollection(today: Day(date: context.date, timeZone: .current))
                 }
+                .id(contentPage)
+                .transition(.opacity)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { unreadableNotice }
@@ -623,40 +634,44 @@ struct MainView: View {
                 .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
 
-            WorkspaceScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if query.isEmpty && destination.hasQuickEntry {
-                        let items = tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) }
-                        if destination == .today {
-                            todaySections(items, on: today)
-                        } else {
-                            let groups = TodoSections(items, on: today, timeZone: .current).groups
-                            if groups.isEmpty { macCollectionEmpty }
-                            ForEach(groups) { section in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    sectionHeader(section.group.title, count: section.items.count)
-                                        .padding(.leading, 6)
-                                    taskRows(section.items, on: today, showSchedule: section.group != .unscheduled)
+            ZStack {
+                WorkspaceScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if query.isEmpty && destination.hasQuickEntry {
+                            let items = tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) }
+                            if destination == .today {
+                                todaySections(items, on: today)
+                            } else {
+                                let groups = TodoSections(items, on: today, timeZone: .current).groups
+                                if groups.isEmpty { macCollectionEmpty }
+                                ForEach(groups) { section in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        sectionHeader(section.group.title, count: section.items.count)
+                                            .padding(.leading, 6)
+                                        taskRows(section.items, on: today, showSchedule: section.group != .unscheduled)
+                                    }
+                                    .transition(.opacity)
+                                    .accessibilityIdentifier("todoSection-\(section.group)")
                                 }
-                                .transition(.opacity)
-                                .accessibilityIdentifier("todoSection-\(section.group)")
                             }
-                        }
-                    } else if tasks.isEmpty {
-                        macCollectionEmpty
-                    } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(tasks) { task in
-                                macTaskRow(task, today: today, showSchedule: task.schedule != .none)
+                        } else if tasks.isEmpty {
+                            macCollectionEmpty
+                        } else {
+                            LazyVStack(spacing: 0) {
+                                ForEach(tasks) { task in
+                                    macTaskRow(task, today: today, showSchedule: task.schedule != .none)
+                                }
                             }
                         }
                     }
+                    .frame(maxWidth: 880, alignment: .leading)
+                    .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 880, alignment: .leading)
-                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
-                .frame(maxWidth: .infinity)
+                .id(todoFilter)
+                .transition(.opacity)
             }
-            .id(todoFilter)
+            .animation(AppMotion.state(reduceMotion), value: todoFilter)
         }
         .accessibilityIdentifier(query.isEmpty ? "collection-\(destination)" : "searchResults")
     }
@@ -808,14 +823,23 @@ struct MainView: View {
 
     @ViewBuilder
     private var plannerContent: some View {
-        switch section {
-        case .week:
-            WeekView(model: model, drag: weekDrag, selectedDay: $calendarDay, create: { beginCapture(day: $0) },
-                     inspectDay: { _ in calendarDrawer = .day }, openTask: { selectTask($0) })
-        case .month:
-            MonthView(model: model, selectedDay: $calendarDay, create: { beginCapture(day: $0) },
-                      inspectDay: { _ in calendarDrawer = .day }, openTask: { selectTask($0) })
+        ZStack {
+            switch section {
+            case .week:
+                PagedContent(key: (calendarDay.weekStart ?? calendarDay).rawValue) {
+                    WeekView(model: model, drag: weekDrag, selectedDay: $calendarDay, create: { beginCapture(day: $0) },
+                             inspectDay: { _ in calendarDrawer = .day }, openTask: { selectTask($0) })
+                }
+                .transition(.opacity)
+            case .month:
+                PagedContent(key: String(calendarDay.rawValue.prefix(7))) {
+                    MonthView(model: model, selectedDay: $calendarDay, create: { beginCapture(day: $0) },
+                              inspectDay: { _ in calendarDrawer = .day }, openTask: { selectTask($0) })
+                }
+                .transition(.opacity)
+            }
         }
+        .animation(AppMotion.state(reduceMotion), value: section)
     }
 
     private func beginCapture(day: Day? = nil) {
