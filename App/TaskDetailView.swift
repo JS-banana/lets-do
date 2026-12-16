@@ -9,6 +9,7 @@ struct TaskDetail: View {
     @ObservedObject var session: TaskEditSession
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskTypeface) private var typeface
+    @Environment(\.appTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var editor = TaskWritingEditorController()
     @State private var showingSchedule = false
@@ -138,7 +139,7 @@ struct TaskDetail: View {
                               status: saveHint, save: saveContent)
                 .accessibilityIdentifier("detail-\(task.id.uuidString)")
         }
-        .background(AppStyle.surface(colorScheme))
+        .background(theme.surface(colorScheme))
         .background(InspectorDismissal(handle: dismissal, enabled: model.selection == task.id && !showingSchedule && !showingHistory
                                         && !showingReminderHandoff && !showingDraftTitleChoice) { closeDetail() })
         .sheet(isPresented: $showingReminderHandoff) {
@@ -211,7 +212,7 @@ struct TaskDetail: View {
                             HStack {
                                 Text(revision.createdAt.formatted(dateStyle)).foregroundStyle(.secondary)
                                 if revision.id == currentID {
-                                    Text("当前版本").foregroundStyle(AppStyle.accentText(colorScheme))
+                                    Text("当前版本").foregroundStyle(theme.accentText(colorScheme))
                                 }
                                 Spacer()
                                 if task.deletedAt == nil && (revision.id != currentID || session.changed || task.heads.count > 1) {
@@ -238,7 +239,7 @@ struct TaskDetail: View {
             }
         }
         .frame(width: 460, height: 420)
-        .background(AppStyle.surface(colorScheme))
+        .background(theme.surface(colorScheme))
     }
 
     @discardableResult

@@ -11,6 +11,8 @@ struct SettingsView: View {
     @ObservedObject private var captureHotKey = GlobalCaptureHotKey.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
+    @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.defaultFamily
     @State private var showingWidgets = false
     @State private var document: ArchiveDocument?
     @State private var exporting = false
@@ -30,7 +32,9 @@ struct SettingsView: View {
 
     private var pageHeight: CGFloat {
         switch page {
-        case .appearance: return 374
+        case .appearance:
+            let showsScope = fontFamily == .handwriting && TaskTypeface.handwritingDescriptor != nil
+            return showsScope ? 476 : 434
         case .shortcuts: return 274
         case .reminders:
             let base: CGFloat = reminders.autoSync || reminders.message != nil ? 334 : 246
@@ -59,7 +63,7 @@ struct SettingsView: View {
                 .tag(Page.about)
         }
         .formStyle(.grouped)
-        .tint(AppStyle.accentText(colorScheme))
+        .tint(theme.accentText(colorScheme))
         .frame(width: 564, height: pageHeight)
         .onAppear {
             if page != .about && reminders.syncNeedsAttention { page = .reminders }

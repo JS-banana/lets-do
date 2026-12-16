@@ -6,6 +6,8 @@ struct TodoApp: App {
     @StateObject private var model = AppModel()
     @State private var settingsPage = SettingsView.Page.appearance
     @AppStorage(AppAppearance.preference) private var appearance = AppAppearance.system
+    @AppStorage(AppTheme.preference) private var theme = AppTheme.defaultTheme
+    @AppStorage(CanvasBackdrop.preference) private var backdrop = CanvasBackdrop.defaultBackdrop
     @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.defaultFamily
     @AppStorage(TaskTypeface.scopePreference) private var fontScope = TaskTypeface.Scope.titles
     private var taskTypeface: TaskTypeface { TaskTypeface(family: fontFamily, scope: fontScope) }
@@ -22,6 +24,8 @@ struct TodoApp: App {
             MainView(model: model)
                 .environmentObject(updates)
                 .environment(\.taskTypeface, taskTypeface)
+                .environment(\.appTheme, theme)
+                .environment(\.canvasBackdrop, backdrop)
                 .preferredColorScheme(appearance.scheme)
                 .task {
                     // Hosted tests open their own temporary TaskStore instances.
@@ -59,6 +63,8 @@ struct TodoApp: App {
             if !isUnitTestHost {
                 QuickCaptureView(model: model)
                     .environment(\.taskTypeface, taskTypeface)
+                    .environment(\.appTheme, theme)
+                    .environment(\.canvasBackdrop, backdrop)
                     .preferredColorScheme(appearance.scheme)
             }
         } defaultValue: { "capture" }
@@ -71,6 +77,8 @@ struct TodoApp: App {
         Settings {
             SettingsView(model: model, page: $settingsPage)
                 .environmentObject(updates)
+                .environment(\.appTheme, theme)
+                .environment(\.canvasBackdrop, backdrop)
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .preferredColorScheme(appearance.scheme)
         }

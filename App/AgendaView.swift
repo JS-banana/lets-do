@@ -5,6 +5,7 @@ struct TaskCompletionButton: View {
     var compact = false
     let complete: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
 
@@ -13,10 +14,10 @@ struct TaskCompletionButton: View {
             ZStack {
                 if task.isCompleted {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(AppStyle.accentText(colorScheme))
+                        .foregroundStyle(theme.accentText(colorScheme))
                 } else {
                     Image(systemName: "circle")
-                        .foregroundStyle(hovered ? AppStyle.accentText(colorScheme) : Color.secondary)
+                        .foregroundStyle(hovered ? theme.accentText(colorScheme) : Color.secondary)
                 }
             }
             .font(.system(size: compact ? 15 : 18, weight: .light))
@@ -43,6 +44,7 @@ struct TaskAgendaRow: View {
     let open: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskTypeface) private var typeface
+    @Environment(\.appTheme) private var theme
     @State private var hovered = false
     @State private var choosingDate = false
     @FocusState private var dateFocused: Bool
@@ -85,7 +87,7 @@ struct TaskAgendaRow: View {
 
             if showBookmark && task.isBookmarked && !task.isCompleted && task.deletedAt == nil {
                 Image(systemName: "bookmark.fill")
-                    .font(.system(size: 11)).foregroundStyle(AppStyle.accentText(colorScheme))
+                    .font(.system(size: 11)).foregroundStyle(theme.accentText(colorScheme))
                     .frame(height: 32)
                     .help("已加入备选").accessibilityLabel("已加入备选")
             }
@@ -96,7 +98,7 @@ struct TaskAgendaRow: View {
                         if showSchedule { Text(scheduleLabel).lineLimit(2) }
                     }
                     .font(.callout)
-                    .foregroundStyle(choosingDate || dateFocused ? AppStyle.accentText(colorScheme) : Color.secondary)
+                    .foregroundStyle(choosingDate || dateFocused ? theme.accentText(colorScheme) : Color.secondary)
                     .padding(.horizontal, 5)
                     .frame(minWidth: 28, minHeight: 32)
                     .opacity(showSchedule || hovered || choosingDate || dateFocused ? 1 : 0)
@@ -120,7 +122,7 @@ struct TaskAgendaRow: View {
         .padding(.horizontal, 6)
         .background {
             RoundedRectangle(cornerRadius: 8)
-                .fill(selected || choosingDate ? AppStyle.accent.opacity(0.10) : Color.primary.opacity(hovered ? 0.038 : 0))
+                .fill(selected || choosingDate ? theme.accent.opacity(0.10) : Color.primary.opacity(hovered ? 0.038 : 0))
         }
         .overlay(alignment: .bottom) {
             Divider().opacity(hovered || selected ? 0 : 0.48).padding(.leading, 42).padding(.trailing, 8)

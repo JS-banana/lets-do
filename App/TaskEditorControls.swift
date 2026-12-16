@@ -26,6 +26,7 @@ struct TaskEditorHeader<Actions: View>: View {
 struct TaskBookmarkButton: View {
     @Binding var bookmarked: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @State private var hovered = false
 
     var body: some View {
@@ -33,7 +34,7 @@ struct TaskBookmarkButton: View {
         return Button { bookmarked.toggle() } label: {
             Image(systemName: bookmarked ? "bookmark.fill" : "bookmark")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(bookmarked || hovered ? AppStyle.accentText(colorScheme) : Color.secondary)
+                .foregroundStyle(bookmarked || hovered ? theme.accentText(colorScheme) : Color.secondary)
                 .frame(width: 26, height: 28).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -74,6 +75,7 @@ struct TemplateChoices: View {
 struct TaskEditorSubmitButton: View {
     let title: String
     let action: () -> Void
+    @Environment(\.appTheme) private var theme
 
     var body: some View {
         Button(action: action) {
@@ -82,7 +84,7 @@ struct TaskEditorSubmitButton: View {
                 Text("⌘↩").font(.callout).opacity(0.85).accessibilityHidden(true)
             }.fixedSize()
         }
-        .buttonStyle(.borderedProminent).tint(AppStyle.accent)
+        .buttonStyle(.borderedProminent).tint(theme.accent)
         .controlSize(.regular)
         .keyboardShortcut(.return, modifiers: .command)
         .accessibilityLabel(title)
@@ -96,10 +98,11 @@ struct TaskEditorDate: View {
     var ignoreSuggestion: (() -> Void)?
     let apply: (TaskSchedule) -> Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @State private var hovered = false
 
     var body: some View {
-        let accent = AppStyle.accentText(colorScheme)
+        let accent = theme.accentText(colorScheme)
         HStack(spacing: 6) {
             Button {
                 TaskWritingEditor.finishEditing()

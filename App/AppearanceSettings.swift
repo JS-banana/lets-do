@@ -3,18 +3,30 @@ import SwiftUI
 
 struct AppearanceSettings: View {
     @AppStorage(AppAppearance.preference) private var appearance = AppAppearance.system
+    @AppStorage(AppTheme.preference) private var theme = AppTheme.defaultTheme
+    @AppStorage(CanvasBackdrop.preference) private var backdrop = CanvasBackdrop.defaultBackdrop
     @AppStorage(TaskTypeface.preference) private var fontFamily = TaskTypeface.defaultFamily
     @AppStorage(TaskTypeface.scopePreference) private var fontScope = TaskTypeface.Scope.titles
     private let available = TaskTypeface.handwritingDescriptor != nil
 
     var body: some View {
         VStack(spacing: 0) {
-            AppearancePreview(typeface: TaskTypeface(family: fontFamily, scope: fontScope))
-                .padding(.horizontal, 20).padding(.top, 18)
+            AppearancePreview(
+                typeface: TaskTypeface(family: fontFamily, scope: fontScope),
+                theme: theme,
+                backdrop: backdrop
+            )
+            .padding(.horizontal, 20).padding(.top, 18)
             Form {
                 Section {
                     choice("显示模式", id: "appearanceMode", selection: $appearance,
                            options: [("跟随系统", .system), ("浅色", .light), ("深色", .dark)])
+                    LabeledContent("主题") {
+                        ThemeSwatchPicker(selection: $theme)
+                            .frame(width: 390, height: 28)
+                    }
+                    choice("画布点缀", id: "canvasBackdrop", selection: $backdrop,
+                           options: CanvasBackdrop.allCases.map { ($0.label, $0) })
                     choice("字体", id: "taskFontFamily", selection: $fontFamily,
                            options: [("系统字体", .system), ("手写体", .handwriting)],
                            unavailable: available ? nil : .handwriting)
@@ -43,20 +55,90 @@ struct AppearanceSettings: View {
                                          options: [(String, Value)], unavailable: Value? = nil) -> some View {
         LabeledContent(title) {
             AppearanceSegments(title: title, id: id, selection: selection,
-                               options: options, unavailable: unavailable)
+                               options: options, unavailable: unavailable,
+                               accentColor: theme.nsAccentColor)
                 .frame(width: 390, height: 24)
         }
     }
 }
 
+private struct ThemeSwatchPicker: View {
+    @Binding var selection: AppTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(AppTheme.allCases, id: \.self) { option in
+                ThemeSwatchButton(option: option, selected: selection == option) {
+                    if reduceMotion {
+                        selection = option
+                    } else {
+                        withAnimation(.easeOut(duration: 0.16)) { selection = option }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("主题")
+        .accessibilityIdentifier("appThemePicker")
+    }
+}
+
+private struct ThemeSwatchButton: View {
+    let option: AppTheme
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
+
+    var body: some View {
+        let accent = option.accentText(scheme)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(option.canvas(scheme))
+                        .frame(width: 14, height: 14)
+                    Circle()
+                        .fill(option.accent)
+                        .frame(width: 8, height: 8)
+                    Circle()
+                        .strokeBorder(option.accent.opacity(scheme == .dark ? 0.75 : 0.45), lineWidth: 1)
+                        .frame(width: 14, height: 14)
+                }
+                Text(option.label)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? accent : Color.primary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .background(
+                shape.fill(selected ? option.accent.opacity(scheme == .dark ? 0.22 : 0.12)
+                                    : Color.primary.opacity(hovered ? 0.05 : 0.025))
+            )
+            .overlay {
+                shape.strokeBorder(selected ? accent.opacity(0.75) : Color(nsColor: .separatorColor).opacity(0.6),
+                                   lineWidth: selected ? 1.25 : 0.5)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("主题：\(option.label)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("theme-\(option.rawValue)")
+    }
+}
+
 /// A grouped macOS Form sizes a SwiftUI segmented picker to its labels. Use the
-/// native control's equal distribution to keep the three rows on the same grid.
+/// native control's equal distribution to keep the rows on the same grid.
 private struct AppearanceSegments<Value: Hashable>: NSViewRepresentable {
     let title: String
     let id: String
     @Binding var selection: Value
     let options: [(String, Value)]
     let unavailable: Value?
+    let accentColor: NSColor
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -64,7 +146,7 @@ private struct AppearanceSegments<Value: Hashable>: NSViewRepresentable {
         let control = NSSegmentedControl(labels: options.map(\.0), trackingMode: .selectOne,
                                          target: context.coordinator, action: #selector(Coordinator.changed(_:)))
         control.segmentDistribution = .fillEqually
-        control.selectedSegmentBezelColor = NSColor(AppStyle.accent)
+        control.selectedSegmentBezelColor = accentColor
         control.setAccessibilityLabel(title)
         control.setAccessibilityIdentifier(id)
         return control
@@ -72,6 +154,7 @@ private struct AppearanceSegments<Value: Hashable>: NSViewRepresentable {
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
         context.coordinator.parent = self
+        control.selectedSegmentBezelColor = accentColor
         for (index, option) in options.enumerated() {
             control.setEnabled(option.1 != unavailable, forSegment: index)
             if option.1 == selection { control.selectedSegment = index }
@@ -95,63 +178,106 @@ private struct AppearanceSegments<Value: Hashable>: NSViewRepresentable {
 /// Use the same text roles as the workspace. The sample never contains user data.
 private struct AppearancePreview: View {
     let typeface: TaskTypeface
+    let theme: AppTheme
+    let backdrop: CanvasBackdrop
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let accent = theme.accentText(scheme)
         HStack(spacing: 0) {
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 navigationItem("今天", symbol: "sun.max", selected: true)
                 navigationItem("日历", symbol: "calendar")
                 navigationItem("待办", symbol: "list.bullet")
+                Spacer(minLength: 4)
+                Divider().opacity(0.5).padding(.bottom, 4)
+                Image(systemName: "gearshape")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 6)
             }
             .padding(.horizontal, 10)
-            .frame(width: 128, height: 158)
+            .padding(.vertical, 10)
+            .frame(width: 124, height: 174)
             .background(Color.primary.opacity(scheme == .dark ? 0.055 : 0.045))
             Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("今天").font(typeface.navigation(size: 21, weight: .semibold))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("今天").font(typeface.navigation(size: 19, weight: .semibold))
                     Text(AppStyle.dayLabel(Day(date: .now, timeZone: .current)))
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "circle").font(.system(size: 17, weight: .light))
+                .padding(.bottom, 10)
+
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: "circle").font(.system(size: 15, weight: .light))
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("整理周末的 City Walk 路线").font(typeface.title())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("整理周末的 City Walk 路线").font(typeface.title(size: 13))
                         Text("在地图上标出 3 家想去的咖啡店。")
-                            .font(typeface.note(size: 12, fallback: .callout))
+                            .font(typeface.note(size: 11, fallback: .caption))
                             .foregroundStyle(.secondary)
                     }
                 }
-                Divider().padding(.leading, 27)
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 17))
-                        .foregroundStyle(AppStyle.accentText(scheme))
-                    Text("给阳台的薄荷浇水").font(typeface.title()).strikethrough().foregroundStyle(.secondary)
+                Divider().padding(.leading, 24).padding(.vertical, 6)
+                HStack(spacing: 9) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 15))
+                        .foregroundStyle(accent)
+                    Text("给阳台的薄荷浇水").font(typeface.title(size: 13)).strikethrough().foregroundStyle(.secondary)
                 }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text("添加任务")
+                        .font(typeface.title(size: 12))
+                        .foregroundStyle(.secondary)
+                        .offset(y: typeface.singleLineOpticalOffset(size: 12))
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(theme.surface(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(accent.opacity(0.45), lineWidth: 1)
+                }
+                .shadow(color: accent.opacity(scheme == .dark ? 0.20 : 0.14), radius: 5, y: 1.5)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background {
+                WorkspaceCanvasBackground(theme: theme, backdrop: backdrop, compact: true)
+            }
         }
-        .frame(height: 158)
-        .background(AppStyle.surface(scheme))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5) }
+        .frame(height: 174)
+        .background(theme.surface(scheme))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("外观预览，今天，整理周末的 City Walk 路线。在地图上标出 3 家想去的咖啡店。")
+        .accessibilityLabel("外观预览，主题\(theme.label)，画布点缀\(backdrop.label)，今天，整理周末的 City Walk 路线。")
         .accessibilityIdentifier("appearancePreview")
     }
 
     private func navigationItem(_ title: String, symbol: String, selected: Bool = false) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 16)).frame(width: 20)
-                .foregroundStyle(selected ? Color.white : AppStyle.accentText(scheme))
-            Text(title).font(typeface.navigation(size: 15, weight: selected ? .medium : .regular))
-                .foregroundStyle(selected ? Color.white : Color.primary)
+        HStack(spacing: 7) {
+            Image(systemName: symbol).font(.system(size: 14)).frame(width: 18)
+                .foregroundStyle(selected ? theme.accentText(scheme) : Color.primary)
+            Text(title).font(typeface.navigation(size: 14, weight: selected ? .medium : .regular))
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).frame(height: 36)
-        .background(selected ? AppStyle.accent : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 9).frame(height: 30)
+        .background(selected ? theme.accent.opacity(scheme == .dark ? 0.26 : 0.14) : .clear,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }

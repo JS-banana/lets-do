@@ -69,6 +69,7 @@ struct CompactDateCalendar: View {
     private let allowsDay: (Day) -> Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @FocusState private var focusedDay: Day?
     @State private var displayedMonth: Day
 
@@ -152,7 +153,7 @@ struct CompactDateCalendar: View {
         }
         .buttonStyle(.plain)
         .disabled(!available)
-        .foregroundStyle(AppStyle.accentText(colorScheme).opacity(available ? 1 : 0.35))
+        .foregroundStyle(theme.accentText(colorScheme).opacity(available ? 1 : 0.35))
         .accessibilityLabel(label)
         .accessibilityHint("切换显示月份")
         .accessibilityIdentifier("\(accessibilityIdentifier)-\(offset < 0 ? "previous" : "next")Month")
@@ -174,9 +175,9 @@ struct CompactDateCalendar: View {
                 .frame(maxWidth: .infinity, minHeight: daySize, maxHeight: daySize)
                 .background {
                     if isSelected {
-                        Circle().fill(AppStyle.accent)
+                        Circle().fill(theme.accent)
                     } else if isToday {
-                        Circle().stroke(AppStyle.accent, lineWidth: 1.5)
+                        Circle().stroke(theme.accent, lineWidth: 1.5)
                     }
                 }
                 .contentShape(Circle())
@@ -257,6 +258,7 @@ struct TaskDatePopover: View {
     let close: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @State private var screen: Screen = .quick
     @State private var form: ScheduleForm
     @State private var rangeTarget: RangeTarget = .start
@@ -288,7 +290,7 @@ struct TaskDatePopover: View {
         }
         .padding(8)
         .frame(width: 272)
-        .tint(AppStyle.accentText(colorScheme))
+        .tint(theme.accentText(colorScheme))
         .onChange(of: form.placement) { _, value in
             failureMessage = nil
             if value == .week {
@@ -342,7 +344,7 @@ struct TaskDatePopover: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "calendar")
-                        .foregroundStyle(AppStyle.accentText(colorScheme))
+                        .foregroundStyle(theme.accentText(colorScheme))
                     Text("选择日期…")
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
@@ -393,7 +395,7 @@ struct TaskDatePopover: View {
                     Picker("安排方式", selection: $form.placement) {
                         Text("按日期").tag(ScheduleForm.Placement.day)
                         Text("按周").tag(ScheduleForm.Placement.week)
-                    }.pickerStyle(.segmented).tint(AppStyle.accent).accessibilityIdentifier("scheduleCalendarPlacement")
+                    }.pickerStyle(.segmented).tint(theme.accent).accessibilityIdentifier("scheduleCalendarPlacement")
                     if form.placement == .day {
                         Toggle("跨多天", isOn: $form.spansDays)
                             .accessibilityIdentifier("scheduleMultipleDaysPopover")
@@ -420,7 +422,7 @@ struct TaskDatePopover: View {
                     Button(failureMessage == nil ? "应用" : "重试") {
                         guard form.error == nil else { return }
                         applySchedule(form.schedule)
-                    }.buttonStyle(.borderedProminent).tint(AppStyle.accent)
+                    }.buttonStyle(.borderedProminent).tint(theme.accent)
                         .disabled(form.error != nil || (form.schedule == schedule && failureMessage == nil))
                         .accessibilityIdentifier("scheduleApply")
                 }
@@ -433,7 +435,7 @@ struct TaskDatePopover: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: "calendar")
-                    .foregroundStyle(AppStyle.accentText(colorScheme))
+                    .foregroundStyle(theme.accentText(colorScheme))
                 Text(title).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
@@ -461,7 +463,7 @@ struct TaskDatePopover: View {
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         }
         .buttonStyle(.bordered)
-        .tint(rangeTarget == target ? AppStyle.accentText(colorScheme) : .secondary)
+        .tint(rangeTarget == target ? theme.accentText(colorScheme) : .secondary)
         .accessibilityLabel("\(title)日期，\(AppStyle.dayLabel(day))")
         .accessibilityIdentifier(identifier)
     }
@@ -538,12 +540,13 @@ struct TaskDatePopover: View {
 
 private struct DateOptionButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, 8)
-            .background(hovered || configuration.isPressed ? AppStyle.accentText(colorScheme).opacity(0.1) : .clear,
+            .background(hovered || configuration.isPressed ? theme.accentText(colorScheme).opacity(0.1) : .clear,
                         in: RoundedRectangle(cornerRadius: 6))
             .onHover { hovered = $0 }
     }

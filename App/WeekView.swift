@@ -39,6 +39,7 @@ struct WeekView: View {
     let openTask: (UUID) -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskTypeface) private var typeface
+    @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredDay: Day?
 
@@ -72,8 +73,8 @@ struct WeekView: View {
                                             .frame(width: 34, height: 34)
                                             .foregroundStyle(day == today ? Color.white : .primary)
                                             .background {
-                                                if day == today { Circle().fill(AppStyle.accent) }
-                                                else if day == selectedDay { Circle().stroke(AppStyle.accent.opacity(0.5), lineWidth: 1) }
+                                                if day == today { Circle().fill(theme.accent) }
+                                                else if day == selectedDay { Circle().stroke(theme.accent.opacity(0.5), lineWidth: 1) }
                                             }
                                     }.frame(width: column, height: Self.weekdayHeaderHeight)
                                         .background(dayFill(day))
@@ -133,7 +134,7 @@ struct WeekView: View {
                                             }
                                             .font(.system(size: 12, weight: .medium)).padding(.horizontal, 7)
                                             .frame(width: max(1, column * CGFloat(segment.dayCount) - 6), height: 22, alignment: .leading)
-                                            .background(AppStyle.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                            .background(theme.secondaryAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
                                         }.buttonStyle(.plain)
                                             .accessibilityLabel("\(task.title)，跨日任务")
                                             .accessibilityHint("打开任务详情")
@@ -169,17 +170,16 @@ struct WeekView: View {
                     drag.layout.viewport = $0
                 }
             }
-            .background(AppStyle.surface(colorScheme))
+            .background(theme.surface(colorScheme))
             .overlay(alignment: .top) { Divider() }
         }
-        .background(AppStyle.canvas(colorScheme))
         .accessibilityIdentifier("weekPlanner")
     }
 
     private func dayFill(_ day: Day) -> Color {
-        if drag.dropDay == day { return AppStyle.accent.opacity(colorScheme == .dark ? 0.26 : 0.16) }
-        if hoveredDay == day { return MacCalendarDayBackground.highlight(in: colorScheme) }
-        return AppStyle.surface(colorScheme)
+        if drag.dropDay == day { return theme.accent.opacity(colorScheme == .dark ? 0.26 : 0.16) }
+        if hoveredDay == day { return MacCalendarDayBackground.highlight(in: colorScheme, theme: theme) }
+        return theme.surface(colorScheme)
     }
 
     private func updateHover(for day: Day, inside: Bool) {
@@ -217,7 +217,7 @@ struct WeekView: View {
                 .highPriorityGesture(drag.gesture(for: task.id, selectedDay: $selectedDay, model: model))
         }
         .padding(compact ? 4 : 7)
-        .background(task.isCompleted ? Color.secondary.opacity(0.07) : AppStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
+        .background(task.isCompleted ? Color.secondary.opacity(0.07) : theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .opacity(drag.taskID == task.id ? 0.5 : 1)
         .accessibilityIdentifier("plan-task-\(task.id)")

@@ -45,6 +45,7 @@ struct MonthView: View {
     static let weekdayHeaderHeight: CGFloat = 32
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appTheme) private var theme
     @Binding var selectedDay: Day
     let create: (Day) -> Void
     let inspectDay: (Day) -> Void
@@ -78,7 +79,7 @@ struct MonthView: View {
                               columnWidth: geometry.size.width / 7, metrics: metrics)
                 }
             }
-            .background(AppStyle.surface(colorScheme))
+            .background(theme.surface(colorScheme))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay {
                 RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
@@ -87,7 +88,6 @@ struct MonthView: View {
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
-        .background(AppStyle.canvas(colorScheme).ignoresSafeArea())
         .accessibilityIdentifier("monthCalendar")
     }
 
@@ -117,6 +117,7 @@ private struct MonthGrid: View {
     private var rowHeight: CGFloat { metrics.rowHeight }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskTypeface) private var typeface
+    @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredDay: Day?
     @State private var dropDay: Day?
@@ -176,7 +177,7 @@ private struct MonthGrid: View {
             .foregroundStyle(task.isCompleted ? Color.secondary : Color.primary)
             .background(
                 task.isCompleted ? Color.secondary.opacity(0.08)
-                    : AppStyle.scheduleAccent(task.schedule).opacity(colorScheme == .dark ? 0.24 : 0.13),
+                    : theme.scheduleAccent(task.schedule).opacity(colorScheme == .dark ? 0.24 : 0.13),
                 in: RoundedRectangle(cornerRadius: 4)
             )
             .contentShape(Rectangle())
@@ -216,39 +217,28 @@ private struct MonthGrid: View {
         let isSelected = day == selectedDay
         let isToday = day == today
         let hidden = layout.hiddenCounts[day] ?? 0
+        let accent = theme.accent
+        let accentText = theme.accentText(colorScheme)
+        let dateLabel = AppStyle.dayLabel(day)
+        let accessibilityText = dateLabel + "，" + AppStyle.weekdayLabel(day) + (isToday ? "，今天" : "")
+        let cellFill = fill(day, currentMonth: isCurrentMonth, weekend: weekend)
+
         return HStack(spacing: 0) {
-            Button { openDay(day) } label: {
-                Text(String(Int(day.rawValue.suffix(2))!))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(isToday ? Color.white : (isCurrentMonth ? Color.primary : Color.secondary))
-                    .frame(width: 23, height: 23)
-                    .background {
-                        if isToday { Circle().fill(AppStyle.accent) }
-                        else if isSelected { Circle().strokeBorder(AppStyle.accentText(colorScheme), lineWidth: 1) }
-                    }
-                    .padding(.leading, 4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(AppStyle.dayLabel(day) + "，" + AppStyle.weekdayLabel(day) + (isToday ? "，今天" : ""))
-            .accessibilityHint("查看当天任务")
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .help("查看\(AppStyle.dayLabel(day))的任务")
-            .accessibilityIdentifier("day-\(day.rawValue)")
-            .contextMenu { Button("在这一天新建任务") { selectedDay = day; create(day) } }
+            dayHeaderButton(day: day, dateLabel: dateLabel, accessibilityText: accessibilityText,
+                            isCurrentMonth: isCurrentMonth, isSelected: isSelected, isToday: isToday,
+                            accent: accent, accentText: accentText)
             if hidden > 0 {
                 Button { openDay(day) } label: {
                     Text("+\(hidden)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.75)
-                        .foregroundStyle(AppStyle.accentText(colorScheme))
+                        .foregroundStyle(accentText)
                         .padding(.horizontal, 5)
                         .frame(minWidth: 26, minHeight: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("还有 \(hidden) 项，查看当天全部任务")
-                .accessibilityLabel("\(AppStyle.dayLabel(day))有\(hidden)个未显示任务")
+                .accessibilityLabel("\(dateLabel)有\(hidden)个未显示任务")
                 .accessibilityHint("打开当天完整任务")
                 .accessibilityIdentifier("overflow-\(day.rawValue)")
             }
@@ -257,7 +247,7 @@ private struct MonthGrid: View {
         .onHover { updateHover(for: day, inside: $0) }
         .frame(height: rowHeight, alignment: .top)
         .background {
-            MacCalendarDayBackground(day: day, fill: fill(day, currentMonth: isCurrentMonth, weekend: weekend),
+            MacCalendarDayBackground(day: day, fill: cellFill,
                                      identifier: "month-blank-\(day.rawValue)",
                                      hover: { updateHover(for: day, inside: $0) }) {
                 selectedDay = day
@@ -269,12 +259,37 @@ private struct MonthGrid: View {
         .overlay { Rectangle().stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5).allowsHitTesting(false) }
     }
 
+    private func dayHeaderButton(day: Day, dateLabel: String, accessibilityText: String,
+                                 isCurrentMonth: Bool, isSelected: Bool, isToday: Bool,
+                                 accent: Color, accentText: Color) -> some View {
+        Button { openDay(day) } label: {
+            Text(String(Int(day.rawValue.suffix(2))!))
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(isToday ? Color.white : (isCurrentMonth ? Color.primary : Color.secondary))
+                .frame(width: 23, height: 23)
+                .background {
+                    if isToday { Circle().fill(accent) }
+                    else if isSelected { Circle().strokeBorder(accentText, lineWidth: 1) }
+                }
+                .padding(.leading, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityHint("查看当天任务")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help("查看\(dateLabel)的任务")
+        .accessibilityIdentifier("day-\(day.rawValue)")
+        .contextMenu { Button("在这一天新建任务") { selectedDay = day; create(day) } }
+    }
+
     private func fill(_ day: Day, currentMonth: Bool, weekend: Bool) -> Color {
-        if dropDay == day { return AppStyle.accent.opacity(0.20) }
-        if hoveredDay == day { return MacCalendarDayBackground.highlight(in: colorScheme) }
-        if day == today { return AppStyle.accent.opacity(colorScheme == .dark ? 0.12 : 0.045) }
+        if dropDay == day { return theme.accent.opacity(0.20) }
+        if hoveredDay == day { return MacCalendarDayBackground.highlight(in: colorScheme, theme: theme) }
+        if day == today { return theme.accent.opacity(colorScheme == .dark ? 0.12 : 0.045) }
         if !currentMonth { return Color.secondary.opacity(0.07) }
-        return weekend ? Color.secondary.opacity(0.035) : AppStyle.surface(colorScheme)
+        return weekend ? Color.secondary.opacity(0.035) : theme.surface(colorScheme)
     }
 
     private func openDay(_ day: Day) {

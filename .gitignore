@@ -20,6 +20,7 @@ xcuserdata/
 .claude/skills/impeccable/
 .claude/agents/impeccable-*.md
 .impeccable/config.local.json
+.codex/hooks.json
 
 # Signing credentials.
 *.p12

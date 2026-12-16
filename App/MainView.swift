@@ -6,11 +6,13 @@ struct MainView: View {
     @EnvironmentObject private var updates: MacUpdates
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskTypeface) private var typeface
+    @Environment(\.appTheme) private var theme
+    @Environment(\.canvasBackdrop) private var backdrop
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var quickEntryFocused: Bool
-    @State private var choosingEntryDate = false
+    @State private var quickEntrySubmitCount = 0
     @FocusState private var macSearchFocused: Bool
     @State private var macSearchExpanded = false
     @State private var mainWindowID = UUID()
@@ -128,9 +130,9 @@ struct MainView: View {
                     MacReminderImportView(reminders: model.reminders)
                 }
         }
-        .tint(AppStyle.accentText(colorScheme))
+        .tint(theme.accentText(colorScheme))
         .environment(\.locale, Locale(identifier: "zh_CN"))
-        .background(AppStyle.canvas(colorScheme))
+        .background(theme.canvas(colorScheme))
         .onChange(of: model.storePath) { _, _ in
             todoFilter = .all
             search = ""
@@ -187,7 +189,10 @@ struct MainView: View {
                             .coordinateSpace(.named("weekTaskBoard"))
                     }
                 }
-                .background(AppStyle.canvas(colorScheme))
+                .background {
+                    WorkspaceCanvasBackground(theme: theme, backdrop: backdrop)
+                        .ignoresSafeArea()
+                }
                 .toolbar { macToolbar }
             }
             .navigationSplitViewStyle(.balanced)
@@ -243,7 +248,7 @@ struct MainView: View {
             Picker("日历视图", selection: Binding(get: { section }, set: { calendarDrawer = nil; section = $0 })) {
                 ForEach(Workspace.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            .labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent).frame(width: 94)
+            .labelsHidden().pickerStyle(.segmented).tint(theme.accent).frame(width: 94)
             .accessibilityIdentifier("calendarViews")
         }
         .frame(minHeight: 40)
@@ -287,7 +292,7 @@ struct MainView: View {
         let isOpen = calendarDrawer == .week(.pending)
         return Button { calendarDrawer = isOpen ? nil : .week(.pending) } label: {
             Label(count == 0 ? "待安排" : "待安排 \(count)", systemImage: "list.bullet")
-                .foregroundStyle(isOpen ? AppStyle.accentText(colorScheme) : .primary)
+                .foregroundStyle(isOpen ? theme.accentText(colorScheme) : .primary)
         }
         .buttonStyle(.borderless)
         .help("查看本周待安排")
@@ -315,7 +320,7 @@ struct MainView: View {
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
                 .background {
-                    AppStyle.surface(colorScheme)
+                    theme.surface(colorScheme)
                         .shadow(color: .black.opacity(split ? 0 : 0.13), radius: 12, x: -4, y: 0)
                 }
                 .overlay(alignment: .leading) {
@@ -434,7 +439,7 @@ struct MainView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button(updates.checkTitle, systemImage: "arrow.up.circle.fill") { updates.check() }
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(AppStyle.accentText(colorScheme))
+                    .foregroundStyle(theme.accentText(colorScheme))
                     .disabled(!updates.canCheck)
                     .help("有新版本，点击查看更新内容")
                     .accessibilityIdentifier("showAvailableUpdate")
@@ -530,100 +535,20 @@ struct MainView: View {
     }
 
     private var quickEntry: some View {
-        let accent = AppStyle.accentText(colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 12)
-        let hasTitle = captureSession.content.hasTitle
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Button {
-                    if hasTitle { saveQuickEntry() } else { quickEntryFocused = true }
-                } label: {
-                    Image(systemName: hasTitle ? "plus.circle.fill" : "plus")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(accent)
-                        .frame(width: 28, height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("添加任务").help(hasTitle ? "添加任务 (↩)" : "输入任务标题")
-                TextField(showingBookmarks ? "添加备选任务" : "添加任务", text: Binding(get: { captureSession.content.title }, set: { title in
-                    // Refresh an empty draft's implicit date before its first character,
-                    // including when the field has kept focus across midnight.
-                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
-                    let paste = TaskWritingText.titlePaste(title)
-                    if let notes = paste.notes {
-                        var content = captureSession.content
-                        _ = content.applyTitlePaste(title: paste.title, notes: notes)
-                        captureSession.content = content
-                    } else {
-                        captureSession.content.title = title
-                    }
-                }))
-                    .textFieldStyle(.plain).font(typeface.title()).focused($quickEntryFocused)
-                    .accessibilityIdentifier("quickTaskTitle").onSubmit(saveQuickEntry)
-                if hasCaptureDraft {
-                    TaskBookmarkButton(bookmarked: $captureSession.bookmarked)
-                    Button("调整日期", systemImage: "calendar") { choosingEntryDate = true }
-                        .labelStyle(.iconOnly).buttonStyle(.plain)
-                        .foregroundStyle(captureSession.plan.schedule == .none ? Color.secondary : accent)
-                        .help(AppStyle.scheduleLabel(captureSession.plan.schedule))
-                        .accessibilityValue(AppStyle.scheduleLabel(captureSession.plan.schedule))
-                        .accessibilityIdentifier("quickEntryDate")
-                        .popover(isPresented: $choosingEntryDate) {
-                            TaskDatePopover(schedule: captureSession.plan.schedule, apply: { schedule in
-                                captureSession.plan = ScheduleForm(schedule: schedule)
-                                return true
-                            }, close: { choosingEntryDate = false })
-                        }
-                }
-                Button(action: beginContextCapture) {
-                    HStack(spacing: 6) {
-                        if !captureSession.content.body.isEmpty {
-                            Label("有备注", systemImage: "note.text").font(.callout)
-                                .foregroundStyle(accent)
-                        }
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                    }
-                    .frame(minWidth: 28, minHeight: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("展开编辑 (⌘N)")
-                .accessibilityLabel(captureSession.content.body.isEmpty ? "展开编辑任务和备注" : "草稿有备注，展开编辑")
-            }
-            .padding(.horizontal, 10).frame(minHeight: 48)
-            .background(AppStyle.surface(colorScheme), in: shape)
-            .overlay {
-                shape.strokeBorder(quickEntryFocused ? accent.opacity(0.7) : Color(nsColor: .separatorColor),
-                                   lineWidth: quickEntryFocused ? 1.5 : 0.75)
-                    .allowsHitTesting(false)
-            }
-            if hasCaptureDraft && captureSession.plan.schedule != contextCaptureSchedule {
-                HStack(spacing: 8) {
-                    Text(captureSession.plan.schedule == .none ? "添加为未安排" : "添加到" + AppStyle.scheduleLabel(captureSession.plan.schedule))
-                        .foregroundStyle(.secondary)
-                    if captureSession.dateFromTitle {
-                        Button("不按标题安排") { captureSession.ignoreTitleDate() }
-                            .buttonStyle(.borderless)
-                            .help("标题保持原样，按当前页面的默认安排添加")
-                            .accessibilityIdentifier("ignoreTitleDate")
-                    }
-                }
-                .font(.callout).padding(.leading, 10)
-                .accessibilityIdentifier("quickEntryPlan")
-            }
-            if let error = captureSession.plan.error ?? captureSession.errorMessage {
-                Text(error).font(.caption).foregroundStyle(.red).padding(.leading, 16)
-            }
-        }
-        .frame(maxWidth: 880)
-        .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 20)
-        .frame(maxWidth: .infinity)
-        .background(AppStyle.canvas(colorScheme))
-        .onChange(of: quickEntryFocused) { _, focused in
-            if focused {
+        QuickEntryBar(
+            captureSession: captureSession,
+            showingBookmarks: showingBookmarks,
+            contextCaptureSchedule: contextCaptureSchedule,
+            focused: $quickEntryFocused,
+            submitCount: quickEntrySubmitCount,
+            save: saveQuickEntry,
+            expand: beginContextCapture,
+            onFocus: {
                 dismissWindow(id: "capture")
                 captureSession.mainWindowID = nil
                 captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
             }
-        }
+        )
     }
 
     private func activateInlineCapture() {
@@ -646,6 +571,7 @@ struct MainView: View {
         guard captureSession.plan.error == nil else { return }
         guard selectTask(nil) else { return }
         if saveCapture() {
+            quickEntrySubmitCount += 1
             captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
             quickEntryFocused = true
         }
@@ -678,7 +604,7 @@ struct MainView: View {
                         Text(filter.rawValue).tag(filter)
                     }
                 }
-                .labelsHidden().pickerStyle(.segmented).tint(AppStyle.accent)
+                .labelsHidden().pickerStyle(.segmented).tint(theme.accent)
                 .frame(width: 116).accessibilityIdentifier("todoFilter")
             }
             Spacer(minLength: 0)
@@ -690,49 +616,48 @@ struct MainView: View {
 
     private func macTaskCollection(today: Day) -> some View {
         let tasks = collection(in: destination, matching: query)
-        return WorkspaceScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if query.isEmpty && destination.hasQuickEntry {
-                    let items = tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) }
-                    if destination == .today {
-                        todaySections(items, on: today)
-                    } else {
-                        let groups = TodoSections(items, on: today, timeZone: .current).groups
-                        if groups.isEmpty { macCollectionEmpty }
-                        ForEach(groups) { section in
-                            VStack(alignment: .leading, spacing: 3) {
-                                sectionHeader(section.group.title, count: section.items.count)
-                                    .padding(.leading, 6)
-                                taskRows(section.items, on: today, showSchedule: section.group != .unscheduled)
-                            }
-                            .transition(.opacity)
-                            .accessibilityIdentifier("todoSection-\(section.group)")
-                        }
-                    }
-                } else if tasks.isEmpty {
-                    macCollectionEmpty
-                } else {
-                    LazyVStack(spacing: 0) {
-                        ForEach(tasks) { task in
-                            macTaskRow(task, today: today, showSchedule: task.schedule != .none)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: 880, alignment: .leading)
-            .padding(.horizontal, 24).padding(.bottom, 24)
-            .frame(maxWidth: .infinity)
-        }
-        .id(todoFilter)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        return VStack(spacing: 0) {
             collectionHeader(today: today, tasks: tasks)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: 880)
-                .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 20)
+                .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
-                .background(AppStyle.canvas(colorScheme))
+
+            WorkspaceScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if query.isEmpty && destination.hasQuickEntry {
+                        let items = tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) }
+                        if destination == .today {
+                            todaySections(items, on: today)
+                        } else {
+                            let groups = TodoSections(items, on: today, timeZone: .current).groups
+                            if groups.isEmpty { macCollectionEmpty }
+                            ForEach(groups) { section in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    sectionHeader(section.group.title, count: section.items.count)
+                                        .padding(.leading, 6)
+                                    taskRows(section.items, on: today, showSchedule: section.group != .unscheduled)
+                                }
+                                .transition(.opacity)
+                                .accessibilityIdentifier("todoSection-\(section.group)")
+                            }
+                        }
+                    } else if tasks.isEmpty {
+                        macCollectionEmpty
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(tasks) { task in
+                                macTaskRow(task, today: today, showSchedule: task.schedule != .none)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: 880, alignment: .leading)
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
+            }
+            .id(todoFilter)
         }
-        .background(AppStyle.canvas(colorScheme))
         .accessibilityIdentifier(query.isEmpty ? "collection-\(destination)" : "searchResults")
     }
 
@@ -822,7 +747,7 @@ struct MainView: View {
             let done = !overview.finishedToday.isEmpty
             VStack(spacing: 9) {
                 Image(systemName: done ? "checkmark.circle" : "sun.max")
-                    .font(.system(size: 30, weight: .light)).foregroundStyle(AppStyle.accentText(colorScheme))
+                    .font(.system(size: 30, weight: .light)).foregroundStyle(theme.accentText(colorScheme))
                     .accessibilityHidden(true)
                 Text(done ? "今天的任务都完成了" : "今天还没有安排").font(typeface.navigation(size: 13, weight: .semibold))
                 if !done { Text("在下方输入任务，按回车安排到今天。").foregroundStyle(.secondary) }
@@ -934,5 +859,250 @@ struct MainView: View {
         navigate(.calendar)
         calendarDrawer = view == .week ? nil : .day
     }
+}
 
+private struct QuickEntryBar: View {
+    @ObservedObject var captureSession: CaptureDraft
+    let showingBookmarks: Bool
+    let contextCaptureSchedule: TaskSchedule
+    var focused: FocusState<Bool>.Binding
+    let submitCount: Int
+    let save: () -> Void
+    let expand: () -> Void
+    let onFocus: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.taskTypeface) private var typeface
+    @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var barHovered = false
+    @State private var expandHovered = false
+    @State private var dateHovered = false
+    @State private var choosingEntryDate = false
+    @State private var submitPulse = false
+    @State private var pulseTask: Task<Void, Never>?
+
+    private var hasCaptureDraft: Bool { captureSession.content.hasText }
+    private var hasTitle: Bool { captureSession.content.hasTitle }
+    private var isFocused: Bool { focused.wrappedValue }
+    private var isDark: Bool { colorScheme == .dark }
+
+    private var showPlanHint: Bool {
+        hasCaptureDraft && captureSession.plan.schedule != contextCaptureSchedule
+    }
+
+    private var errorText: String? {
+        captureSession.plan.error ?? captureSession.errorMessage
+    }
+
+    var body: some View {
+        let accent = theme.accentText(colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let focusAnim: Animation = reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.20)
+        let pulseAnim: Animation = .easeOut(duration: 0.16)
+
+        VStack(alignment: .leading, spacing: 8) {
+            if showPlanHint {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(accent)
+                        .accessibilityHidden(true)
+                    Text(captureSession.plan.schedule == .none ? "添加为未安排" : "添加到" + AppStyle.scheduleLabel(captureSession.plan.schedule))
+                        .foregroundStyle(.secondary)
+                    if captureSession.dateFromTitle {
+                        Button("不按标题安排") { captureSession.ignoreTitleDate() }
+                            .buttonStyle(.borderless)
+                            .help("标题保持原样，按当前页面的默认安排添加")
+                            .accessibilityIdentifier("ignoreTitleDate")
+                    }
+                }
+                .font(.callout)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 5.5)
+                .background(theme.surface(colorScheme).opacity(isDark ? 0.94 : 0.96), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+                .shadow(color: .black.opacity(isDark ? 0.22 : 0.05), radius: 6, y: 1.5)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                .accessibilityIdentifier("quickEntryPlan")
+            }
+
+            if let error = errorText {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(theme.surface(colorScheme).opacity(0.96), in: Capsule())
+                    .padding(.leading, 6)
+                    .transition(.opacity)
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    if hasTitle { save() } else { focused.wrappedValue = true }
+                } label: {
+                    Image(systemName: hasTitle ? "plus.circle.fill" : "plus")
+                        .font(.system(size: hasTitle ? 21 : 19, weight: .medium))
+                        .foregroundStyle(isFocused || hasTitle || barHovered ? accent : accent.opacity(0.84))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 30, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加任务")
+                .help(hasTitle ? "添加任务 (↩)" : "输入任务标题")
+
+                TextField(showingBookmarks ? "添加备选任务" : "添加任务", text: Binding(get: { captureSession.content.title }, set: { title in
+                    // Refresh an empty draft's implicit date before its first character,
+                    // including when the field has kept focus across midnight.
+                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
+                    let paste = TaskWritingText.titlePaste(title)
+                    if let notes = paste.notes {
+                        var content = captureSession.content
+                        _ = content.applyTitlePaste(title: paste.title, notes: notes)
+                        captureSession.content = content
+                    } else {
+                        captureSession.content.title = title
+                    }
+                }))
+                .textFieldStyle(.plain)
+                .font(typeface.title(size: 16))
+                .offset(y: typeface.singleLineOpticalOffset(size: 16))
+                .focused(focused)
+                .accessibilityIdentifier("quickTaskTitle")
+                .onSubmit(save)
+
+                if hasCaptureDraft {
+                    HStack(spacing: 3) {
+                        TaskBookmarkButton(bookmarked: $captureSession.bookmarked)
+                        Button { choosingEntryDate = true } label: {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(captureSession.plan.schedule == .none && !dateHovered && !choosingEntryDate ? Color.secondary : accent)
+                                .frame(width: 30, height: 32)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(accent.opacity(dateHovered || choosingEntryDate ? 0.10 : 0))
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { dateHovered = $0 }
+                        .help(AppStyle.scheduleLabel(captureSession.plan.schedule))
+                        .accessibilityLabel("调整日期")
+                        .accessibilityValue(AppStyle.scheduleLabel(captureSession.plan.schedule))
+                        .accessibilityIdentifier("quickEntryDate")
+                        .popover(isPresented: $choosingEntryDate) {
+                            TaskDatePopover(schedule: captureSession.plan.schedule, apply: { schedule in
+                                captureSession.plan = ScheduleForm(schedule: schedule)
+                                return true
+                            }, close: { choosingEntryDate = false })
+                        }
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.88, anchor: .trailing)))
+                }
+
+                Button(action: expand) {
+                    HStack(spacing: 6) {
+                        if !captureSession.content.body.isEmpty {
+                            Label("有备注", systemImage: "note.text")
+                                .font(.callout)
+                                .foregroundStyle(accent)
+                        }
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(expandHovered ? Color.primary : Color.secondary)
+                    }
+                    .padding(.horizontal, captureSession.content.body.isEmpty ? 0 : 7)
+                    .frame(minWidth: 32, minHeight: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(expandHovered ? 0.065 : 0))
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { expandHovered = $0 }
+                .help("展开编辑 (⌘N)")
+                .accessibilityLabel(captureSession.content.body.isEmpty ? "展开编辑任务和备注" : "草稿有备注，展开编辑")
+            }
+            .padding(.leading, 15)
+            .padding(.trailing, 12)
+            .frame(minHeight: 54)
+            .background(theme.surface(colorScheme), in: shape)
+            .overlay {
+                ZStack {
+                    shape.stroke(
+                        accent.opacity(submitPulse ? (isDark ? 0.24 : 0.16) : (isFocused ? (isDark ? 0.16 : 0.10) : 0)),
+                        lineWidth: isFocused ? 3 : 0
+                    )
+                    shape.strokeBorder(borderColor(accent: accent), lineWidth: borderWidth)
+                }
+                .allowsHitTesting(false)
+            }
+            .shadow(
+                color: .black.opacity(isDark ? (isFocused ? 0.28 : 0.22) : (isFocused ? 0.065 : 0.042)),
+                radius: isFocused ? 10 : 6,
+                y: isFocused ? 3 : 2
+            )
+            .onHover { barHovered = $0 }
+            .animation(focusAnim, value: isFocused)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: barHovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: expandHovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: dateHovered)
+            .animation(pulseAnim, value: submitPulse)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: hasCaptureDraft)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: hasTitle)
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: showPlanHint)
+        .animation(.easeOut(duration: 0.16), value: errorText != nil)
+        .frame(maxWidth: 880)
+        .padding(.horizontal, 24)
+        .padding(.top, 10)
+        .padding(.bottom, 22)
+        .frame(maxWidth: .infinity)
+        .background {
+            LinearGradient(
+                stops: [
+                    .init(color: theme.canvas(colorScheme).opacity(0), location: 0),
+                    .init(color: theme.canvas(colorScheme).opacity(0.58), location: 0.34),
+                    .init(color: theme.canvas(colorScheme).opacity(0.84), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+        }
+        .onChange(of: isFocused) { _, nowFocused in
+            if nowFocused { onFocus() }
+        }
+        .onChange(of: submitCount) { _, _ in
+            pulseTask?.cancel()
+            submitPulse = true
+            pulseTask = Task {
+                try? await Task.sleep(for: .milliseconds(170))
+                guard !Task.isCancelled else { return }
+                submitPulse = false
+            }
+        }
+        .onDisappear { pulseTask?.cancel() }
+    }
+
+    private func borderColor(accent: Color) -> Color {
+        if submitPulse { return accent.opacity(0.95) }
+        if isFocused { return accent.opacity(isDark ? 0.74 : 0.64) }
+        if barHovered { return accent.opacity(isDark ? 0.28 : 0.24) }
+        return isDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.095)
+    }
+
+    private var borderWidth: CGFloat {
+        if submitPulse { return 1.5 }
+        if isFocused { return 1.35 }
+        if barHovered { return 0.9 }
+        return 0.75
+    }
 }
