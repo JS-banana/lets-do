@@ -148,6 +148,14 @@ private struct AppearanceSegments<Value: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionSpace
 
+    /// The light accents on their own tint fall short of 4.5:1 for 12.5 pt text, so darken them a little.
+    private var selectedText: Color {
+        guard scheme != .dark, let darker = NSColor(theme.accent).blended(withFraction: 0.25, of: .black) else {
+            return theme.accentText(scheme)
+        }
+        return Color(nsColor: darker)
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         HStack(spacing: 2) {
@@ -159,7 +167,7 @@ private struct AppearanceSegments<Value: Hashable>: View {
                 } label: {
                     Text(label)
                         .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? theme.accentText(scheme) : Color.primary)
+                        .foregroundStyle(selected ? selectedText : Color.primary)
                         .frame(maxWidth: .infinity, minHeight: 24)
                         .background {
                             if selected {
