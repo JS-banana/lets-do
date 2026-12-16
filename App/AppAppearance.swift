@@ -106,10 +106,6 @@ enum AppTheme: String, CaseIterable, Equatable, Sendable {
         case (_, _): accent.opacity(0.135)
         }
     }
-
-    var nsAccentColor: NSColor {
-        NSColor(accent)
-    }
 }
 
 enum CanvasBackdrop: String, CaseIterable, Equatable, Sendable {

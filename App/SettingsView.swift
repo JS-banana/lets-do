@@ -34,7 +34,7 @@ struct SettingsView: View {
         switch page {
         case .appearance:
             let showsScope = fontFamily == .handwriting && TaskTypeface.handwritingDescriptor != nil
-            return showsScope ? 476 : 434
+            return showsScope ? 584 : 536
         case .shortcuts: return 274
         case .reminders:
             let base: CGFloat = reminders.autoSync || reminders.message != nil ? 334 : 246
