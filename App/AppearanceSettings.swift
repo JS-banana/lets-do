@@ -164,7 +164,8 @@ private struct AppearanceSegments<Value: Hashable>: View {
                         .background {
                             if selected {
                                 shape.fill(theme.accent.opacity(scheme == .dark ? 0.26 : 0.13))
-                                    .matchedGeometryEffect(id: "selection", in: selectionSpace)
+                                    .matchedGeometryEffect(id: reduceMotion ? "selection-\(index)" : "selection",
+                                                           in: selectionSpace)
                             }
                         }
                         .contentShape(shape)

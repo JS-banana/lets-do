@@ -39,9 +39,9 @@ struct EmptyState<Actions: View>: View {
         }
         .frame(maxWidth: 360)
         .accessibilityElement(children: .contain)
-        .task {
+        .task(id: symbol) {
             // Wait for the page crossfade so the motion is seen.
-            try? await Task.sleep(for: .milliseconds(220))
+            guard (try? await Task.sleep(for: .milliseconds(220))) != nil else { return }
             play()
         }
     }

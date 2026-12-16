@@ -166,18 +166,19 @@ struct MainView: View {
                     let editing = captureInThisWindow || model.selected != nil
                     let width = editing ? min(480, max(344, detail.size.width * 0.42)) :
                         (planningFromWeekList ? 300 : 340)
+                    // The card keeps a gap on both sides, so the list beside it gives up both.
+                    let reserved = width + Self.drawerInset * 2
                     let split = drawerIsOpen && (planningFromWeekList ||
-                        detail.size.width - width >= (destination == .calendar ? 540 : 364))
-                    let inset = Self.drawerInset
+                        detail.size.width - reserved >= (destination == .calendar ? 540 : 364))
                     VStack(spacing: 0) {
                         if model.loaded && destination == .calendar && query.isEmpty {
                             macCalendarDateControls.transition(.opacity)
                         }
                         macContent
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.trailing, split ? width + inset * 2 : 0)
+                            .padding(.trailing, split ? reserved : 0)
                             .overlay(alignment: .trailing) {
-                                macDrawer(width: min(width, detail.size.width - inset * 2), split: split)
+                                macDrawer(width: min(width, detail.size.width - Self.drawerInset * 2), split: split)
                             }
                             .coordinateSpace(.named("weekTaskBoard"))
                     }
@@ -630,16 +631,12 @@ struct MainView: View {
     private func macTaskCollection(now: Date) -> some View {
         let today = Day(date: now, timeZone: .current)
         let tasks = collection(in: destination, matching: query)
-        let items = tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) }
-        let overview = TodayTasks(items, on: today, timeZone: .current)
-        let isEmpty: Bool = {
-            guard query.isEmpty else { return tasks.isEmpty }
-            switch destination {
-            case .today: return overview.scheduled.isEmpty && overview.earlier.isEmpty
-            case .todo: return TodoSections(items, on: today, timeZone: .current).groups.isEmpty
-            default: return tasks.isEmpty
-            }
-        }()
+        // Today and Todo group their rows; other pages and search results list them flat.
+        let sectioned = query.isEmpty && destination.hasQuickEntry
+        let items = sectioned ? tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) } : []
+        let overview = sectioned && destination == .today ? TodayTasks(items, on: today, timeZone: .current) : nil
+        let groups = sectioned && destination == .todo ? TodoSections(items, on: today, timeZone: .current).groups : []
+        let isEmpty = overview.map { $0.scheduled.isEmpty && $0.earlier.isEmpty } ?? (sectioned ? groups.isEmpty : tasks.isEmpty)
         return VStack(spacing: 0) {
             collectionHeader(today: today, tasks: tasks)
                 .padding(.horizontal, 6)
@@ -651,7 +648,7 @@ struct MainView: View {
                 if isEmpty {
                     // Center the illustration a little above the middle of what is visible.
                     GeometryReader { space in
-                        collectionEmpty(now: now, finishedToday: overview.finishedToday.count)
+                        collectionEmpty(now: now, finishedToday: overview?.finishedToday.count ?? 0)
                             .frame(width: space.size.width)
                             .position(x: space.size.width / 2, y: space.size.height * 0.4)
                     }
@@ -660,11 +657,11 @@ struct MainView: View {
                 } else {
                     WorkspaceScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            if query.isEmpty && destination.hasQuickEntry {
-                                if destination == .today {
+                            if sectioned {
+                                if let overview {
                                     todaySections(overview, on: today)
                                 } else {
-                                    ForEach(TodoSections(items, on: today, timeZone: .current).groups) { section in
+                                    ForEach(groups) { section in
                                         VStack(alignment: .leading, spacing: 3) {
                                             sectionHeader(section.group.title, count: section.items.count)
                                                 .padding(.leading, 6)
@@ -711,9 +708,10 @@ struct MainView: View {
             switch destination {
             case .today where finishedToday > 0:
                 let evening = Calendar.current.component(.hour, from: now) >= 17
+                // Counts tasks planned for today that are done, wherever they were completed.
                 EmptyState(symbol: "checkmark.circle", title: evening ? "今天可以收工了" : "今天的事都做完了",
-                           message: evening ? "今天完成了 \(finishedToday) 件事，好好休息。"
-                                            : "今天完成了 \(finishedToday) 件事。还有余力，就在下方再记一件。",
+                           message: evening ? "今天安排的 \(finishedToday) 件事都完成了，好好休息。"
+                                            : "今天安排的 \(finishedToday) 件事都完成了。还有余力，就在下方再记一件。",
                            sparkles: true)
             case .today:
                 EmptyState(symbol: "sun.max", motion: .breathe, title: "\(Self.greeting(at: now))，今天还空着",
