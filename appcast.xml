@@ -5,16 +5,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>Let’s Do</title>
     <sparkle:bundleIdentifier>com.panion.letsdo</sparkle:bundleIdentifier>
     <item>
-      <title>Let’s Do v0.5.4</title>
-      <sparkle:version>25</sparkle:version>
-      <sparkle:shortVersionString>0.5.4</sparkle:shortVersionString>
+      <title>Let’s Do v0.5.10</title>
+      <sparkle:version>31</sparkle:version>
+      <sparkle:shortVersionString>0.5.10</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/JS-banana/lets-do/releases/tag/v0.5.4</link>
-      <description xml:lang="zh">&lt;meta name="color-scheme" content="light dark"&gt;&lt;style&gt;body{font:13px/1.5 -apple-system,sans-serif;margin:12px 16px;overflow-wrap:anywhere}ul{margin:0 0 12px;padding-left:17px}li+li{margin-top:6px}p{font-size:12px;margin:0 0 9px}a{font-size:12px;color:#3755bb;text-decoration:none}a:hover{text-decoration:underline}@media(prefers-color-scheme:dark){a{color:#a8beff}}&lt;/style&gt;&lt;ul&gt;&lt;li&gt;keep the update button visible when the sidebar is hidden (#30)&lt;/li&gt;&lt;/ul&gt;&lt;a href="https://github.com/JS-banana/lets-do/releases/tag/v0.5.4"&gt;完整发行说明&lt;/a&gt;</description>
-      <enclosure url="https://github.com/JS-banana/lets-do/releases/download/v0.5.4/lets-do-0.5.4-macos-universal.zip" length="22125030" type="application/octet-stream" sparkle:edSignature="P12VTAvQzVhlAqXTGI4sy1f0YDaXcS5H+/wisdQLl/UcvWW3/lTbadwbc6lpgzj0a6q1zdvdNqc+LigAuQtCAQ=="></enclosure>
+      <link>https://github.com/JS-banana/lets-do/releases/tag/v0.5.10</link>
+      <description xml:lang="zh">&lt;meta name="color-scheme" content="light dark"&gt;&lt;style&gt;body{font:13px/1.5 -apple-system,sans-serif;margin:12px 16px;overflow-wrap:anywhere}ul{margin:0 0 12px;padding-left:17px}li+li{margin-top:6px}p{font-size:12px;margin:0 0 9px}a{font-size:12px;color:#3755bb;text-decoration:none}a:hover{text-decoration:underline}@media(prefers-color-scheme:dark){a{color:#a8beff}}&lt;/style&gt;&lt;ul&gt;&lt;li&gt;在「设置 → 外观」选择配色主题（默认、暖纸、松雾、暮霞、石墨）和画布（纯净、质感、点阵）。每个主题自带一种质感，例如暖纸的纸纹、松雾的薄雾和石墨的细颗粒。侧栏、日历、按钮和输入框跟随主题，浅色模式下日历格、详情和输入框的底色也带上主题色调，主题色文字略深一些，更容易看清；桌面小组件保持默认配色。&lt;/li&gt;&lt;li&gt;底部输入框在聚焦、悬停和添加成功时有过渡动画，安排提示移到输入框上方。系统开启「减少动态效果」时，动画会相应减弱。&lt;/li&gt;&lt;li&gt;侧栏底部只保留设置图标。提醒事项同步需要处理时，图标带橙点，旁边显示提示，点提示可打开设置。&lt;/li&gt;&lt;li&gt;切换页面、翻月翻周和打开任务详情时有过渡：侧栏选中项滑到新位置，内容淡入淡出，详情从右侧滑入。侧栏文字和图标加大。系统开启「减少动态效果」时，移动类过渡直接完成。&lt;/li&gt;&lt;li&gt;任务详情、新建和日历清单改为浮在窗口右侧的圆角卡片。空页面换上随主题变色的小插图和一句说明，搜索无结果时可以直接清除搜索。「设置 → 外观」分为外观和字体两组，选中项改用淡色底，不再是大块实心色。&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;从 0.4.x 升级前，请先保存草稿并导出备份。升级后的任务库无法用旧版打开。&lt;/p&gt;&lt;p&gt;Pick a color theme in Settings → Appearance; each theme brings its own canvas texture and tints the cards and calendar. The quick entry bar, page changes, calendar paging and task details now move with smooth transitions. Details open in a floating card, and empty pages are friendlier. If you’re upgrading from 0.4.x, save drafts and export a backup first.&lt;/p&gt;&lt;a href="https://github.com/JS-banana/lets-do/releases/tag/v0.5.10"&gt;完整发行说明&lt;/a&gt;</description>
+      <enclosure url="https://github.com/JS-banana/lets-do/releases/download/v0.5.10/lets-do-0.5.10-macos-universal.zip" length="22407847" type="application/octet-stream" sparkle:edSignature="WtPcnfB6RrIop6HSUzDHYXgMX+xlNGXngbxJ7zu+kglpfMP2EzwO6NpgQnGFcS2r85bzs52PffKQuC2hildCAQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: tXlw8d9YxPXIsK1zlZcbqB+yqjYK2fMcb9uY2TGn47xYzUciiQTWWPKB/AipMDq+ePSO3sJyoS364OaMJP/eBQ==
-length: 1776
+edSignature: piPb4TdITz445lADzov2JEz1/BxFw4upkT7zJtf4Bhhja68P17VhfKyXAILXA8R41Zyq6cJmKKwRGkq6FpAaCQ==
+length: 3590
 -->
