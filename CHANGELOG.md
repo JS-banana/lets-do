@@ -8,8 +8,9 @@
 - 底部输入框在聚焦、悬停和添加成功时有过渡动画，安排提示移到输入框上方。系统开启「减少动态效果」时，动画会相应减弱。
 - 侧栏底部只保留设置图标。提醒事项同步需要处理时，图标带橙点，旁边显示提示，点提示可打开设置。
 - 切换页面、翻月翻周和打开任务详情时有过渡：侧栏选中项滑到新位置，内容淡入淡出，详情从右侧滑入。侧栏文字和图标加大。系统开启「减少动态效果」时，移动类过渡直接完成。
+- 任务详情、新建和日历清单改为浮在窗口右侧的圆角卡片。空页面换上随主题变色的小插图和一句说明，搜索无结果时可以直接清除搜索。「设置 → 外观」分为外观和字体两组，选中项改用淡色底，不再是大块实心色。
 
-Pick a color theme in Settings → Appearance; each theme brings its own canvas texture. The quick entry bar, page changes, calendar paging and task details now move with smooth transitions.
+Pick a color theme in Settings → Appearance; each theme brings its own canvas texture. The quick entry bar, page changes, calendar paging and task details now move with smooth transitions. Details open in a floating card, and empty pages are friendlier.
 
 ## 0.5.1
 
