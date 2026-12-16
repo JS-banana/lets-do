@@ -9,7 +9,7 @@
 - 侧栏底部只保留设置图标。提醒事项同步需要处理时，图标带橙点，旁边显示提示，点提示可打开设置。
 - 切换页面、翻月翻周和打开任务详情时有过渡：侧栏选中项滑到新位置，内容淡入淡出，详情从右侧滑入。侧栏文字和图标加大。系统开启「减少动态效果」时，移动类过渡直接完成。
 
-Pick a color theme in Settings → Appearance; each theme brings its own canvas texture. The quick entry bar now responds with smooth transitions.
+Pick a color theme in Settings → Appearance; each theme brings its own canvas texture. The quick entry bar, page changes, calendar paging and task details now move with smooth transitions.
 
 ## 0.5.1
 
