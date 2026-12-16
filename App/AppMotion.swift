@@ -25,5 +25,34 @@ enum AppMotion {
         reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
 
+    /// The incoming page drifts in from the direction of travel while the outgoing page only fades,
+    /// so the removal never depends on which way the user moved.
+    static func page(forward: Bool, _ reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(insertion: .offset(x: forward ? 36 : -36).combined(with: .opacity), removal: .opacity)
+    }
+
     private static let fade = Animation.easeOut(duration: 0.12)
+}
+
+/// Shows its content as a new page whenever `key` changes, such as the visible month or week.
+/// Keys must sort in time order; a later key pages forward.
+struct PagedContent<Content: View>: View {
+    let key: String
+    @ViewBuilder var content: Content
+    @State private var shownKey: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // `shownKey` still holds the previous page while the new one is inserted.
+        let forward = key >= (shownKey ?? key)
+        ZStack {
+            content
+                .id(key)
+                .transition(AppMotion.page(forward: forward, reduceMotion))
+        }
+        .clipped()
+        .animation(AppMotion.layout(reduceMotion), value: key)
+        .onChange(of: key, initial: true) { _, new in shownKey = new }
+    }
 }

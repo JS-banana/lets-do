@@ -18,42 +18,46 @@ enum TaskDestination: String {
 }
 
 /// The native sidebar selection always draws in the system accent color, so rows draw their own
-/// selection and follow the chosen theme like the rest of the workspace.
+/// selection and follow the chosen theme like the rest of the workspace. Rows sit in a plain stack
+/// rather than a `List`, whose separately hosted rows would keep the selection from sliding.
 struct TaskSidebar: View {
     @Binding var destination: TaskDestination
     let reminders: MacReminders
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            List {
-                ForEach([TaskDestination.today, .calendar, .todo], id: \.self) { item in
-                    SidebarRow(item: item, selected: destination == item) { destination = item }
-                }
-                Section {
-                    ForEach([TaskDestination.completed, .trash], id: \.self) { item in
-                        SidebarRow(item: item, selected: destination == item) { destination = item }
-                    }
-                } header: {
-                    Rectangle()
-                        .fill(Color(nsColor: .separatorColor))
-                        .frame(height: 0.5)
-                        .frame(height: 12, alignment: .top)
-                        .padding(.leading, 2)
-                        .padding(.trailing, 14)
-                        .accessibilityHidden(true)
-                }
+            VStack(spacing: 2) {
+                ForEach([TaskDestination.today, .calendar, .todo], id: \.self, content: row)
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 9)
+                    .accessibilityHidden(true)
+                ForEach([TaskDestination.completed, .trash], id: \.self, content: row)
             }
-            .listStyle(.sidebar)
+            .padding(.horizontal, 18)
             .padding(.top, 6)
+            .animation(AppMotion.state(reduceMotion), value: destination)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("导航")
 
+            Spacer(minLength: 0)
             SidebarSettingsFooter(reminders: reminders)
         }
+    }
+
+    private func row(_ item: TaskDestination) -> some View {
+        SidebarRow(item: item, selected: destination == item, selection: selection) { destination = item }
     }
 }
 
 private struct SidebarRow: View {
     let item: TaskDestination
     let selected: Bool
+    let selection: Namespace.ID
     let action: () -> Void
     @Environment(\.taskTypeface) private var typeface
     @Environment(\.appTheme) private var theme
@@ -66,30 +70,32 @@ private struct SidebarRow: View {
         Button(action: action) {
             Label {
                 Text(item.rawValue)
-                    .font(typeface.navigation(size: 16, weight: selected ? .medium : .regular))
+                    .font(typeface.navigation(size: 17, weight: selected ? .medium : .regular))
                     .foregroundStyle(Color.primary)
                     .padding(.leading, 4)
             } icon: {
                 Image(systemName: item.symbol)
-                    .font(.system(size: 18))
+                    .font(.system(size: 19))
                     .imageScale(.medium)
                     .frame(width: 24)
                     .foregroundStyle(selected ? theme.accentText(colorScheme)
                                      : (item.acceptsNewTasks ? Color.primary : Color.secondary))
             }
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
             .background {
-                shape.fill(selected ? theme.accent.opacity(colorScheme == .dark ? 0.26 : 0.14)
-                                    : Color.primary.opacity(hovered ? 0.05 : 0))
+                shape.fill(Color.primary.opacity(hovered && !selected ? 0.05 : 0))
+                if selected {
+                    // With Reduce Motion each row keeps its own highlight, which fades in place.
+                    shape.fill(theme.accent.opacity(colorScheme == .dark ? 0.26 : 0.14))
+                        .matchedGeometryEffect(id: reduceMotion ? "selection-\(item)" : "selection", in: selection)
+                }
             }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .animation(AppMotion.hover(reduceMotion), value: hovered)
-        .animation(AppMotion.state(reduceMotion), value: selected)
-        .listRowInsets(EdgeInsets(top: 1, leading: 2, bottom: 1, trailing: 2))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("nav-\(item)")
     }
