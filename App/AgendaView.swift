@@ -23,7 +23,7 @@ struct TaskCompletionButton: View {
             .font(.system(size: compact ? 15 : 18, weight: .light))
             .frame(width: compact ? 21 : 28, height: compact ? 22 : 32)
             .contentShape(Rectangle())
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: task.isCompleted)
+            .animation(AppMotion.state(reduceMotion), value: task.isCompleted)
         }
         .buttonStyle(.plain)
         .disabled(task.deletedAt != nil)

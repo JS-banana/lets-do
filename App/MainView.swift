@@ -328,13 +328,13 @@ struct MainView: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("workspaceDrawer")
-                .transition(reduceMotion || split ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                .transition(split ? .opacity : AppMotion.slide(from: .trailing, reduceMotion))
                 .zIndex(1)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .clipped()
-        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.18), value: drawerIsOpen)
+        .animation(AppMotion.layout(reduceMotion), value: drawerIsOpen)
     }
 
     private func closeCaptureDrawer() -> Bool {
@@ -424,7 +424,7 @@ struct MainView: View {
                 let description = (feedback.previousValue ? "撤销设为未完成：" : "撤销完成：") + feedback.title
                 Button("撤销", systemImage: "arrow.uturn.backward") {
                     finishing[feedback.taskID] = nil
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { model.undoCompletion() }
+                    withAnimation(AppMotion.layout(reduceMotion)) { model.undoCompletion() }
                 }
                 .labelStyle(.titleAndIcon)
                 .help(description)
@@ -724,7 +724,7 @@ struct MainView: View {
 
     private func toggleRow(_ task: TaskSnapshot) {
         guard !reduceMotion, query.isEmpty, destination.hasQuickEntry, !task.isCompleted else {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { _ = model.toggleCompletion(task) }
+            withAnimation(AppMotion.layout(reduceMotion)) { _ = model.toggleCompletion(task) }
             return
         }
         guard let action = model.toggleCompletion(task) else { return }
@@ -732,7 +732,7 @@ struct MainView: View {
         Task {
             try? await Task.sleep(for: .milliseconds(200))
             guard finishing[task.id] == action.id else { return }
-            withAnimation(.easeOut(duration: 0.18)) { finishing[task.id] = nil }
+            withAnimation(AppMotion.layout(reduceMotion)) { finishing[task.id] = nil }
         }
     }
 
@@ -898,8 +898,8 @@ private struct QuickEntryBar: View {
     var body: some View {
         let accent = theme.accentText(colorScheme)
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let focusAnim: Animation = reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.20)
-        let pulseAnim: Animation = .easeOut(duration: 0.16)
+        let state = AppMotion.state(reduceMotion)
+        let hover = AppMotion.hover(reduceMotion)
 
         VStack(alignment: .leading, spacing: 8) {
             if showPlanHint {
@@ -926,7 +926,7 @@ private struct QuickEntryBar: View {
                         .allowsHitTesting(false)
                 }
                 .shadow(color: .black.opacity(isDark ? 0.22 : 0.05), radius: 6, y: 1.5)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                .transition(AppMotion.slide(from: .bottom, reduceMotion))
                 .accessibilityIdentifier("quickEntryPlan")
             }
 
@@ -1050,16 +1050,16 @@ private struct QuickEntryBar: View {
                 y: isFocused ? 3 : 2
             )
             .onHover { barHovered = $0 }
-            .animation(focusAnim, value: isFocused)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: barHovered)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: expandHovered)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: dateHovered)
-            .animation(pulseAnim, value: submitPulse)
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: hasCaptureDraft)
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: hasTitle)
+            .animation(state, value: isFocused)
+            .animation(hover, value: barHovered)
+            .animation(hover, value: expandHovered)
+            .animation(hover, value: dateHovered)
+            .animation(state, value: submitPulse)
+            .animation(state, value: hasCaptureDraft)
+            .animation(state, value: hasTitle)
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: showPlanHint)
-        .animation(.easeOut(duration: 0.16), value: errorText != nil)
+        .animation(state, value: showPlanHint)
+        .animation(state, value: errorText != nil)
         .frame(maxWidth: 880)
         .padding(.horizontal, 24)
         .padding(.top, 10)

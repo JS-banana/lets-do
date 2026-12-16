@@ -70,11 +70,7 @@ private struct ThemeSwatchPicker: View {
         HStack(spacing: 6) {
             ForEach(AppTheme.allCases, id: \.self) { option in
                 ThemeSwatchButton(option: option, selected: selection == option) {
-                    if reduceMotion {
-                        selection = option
-                    } else {
-                        withAnimation(.easeOut(duration: 0.16)) { selection = option }
-                    }
+                    withAnimation(AppMotion.state(reduceMotion)) { selection = option }
                 }
             }
         }

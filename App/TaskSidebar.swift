@@ -87,8 +87,8 @@ private struct SidebarRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selected)
+        .animation(AppMotion.hover(reduceMotion), value: hovered)
+        .animation(AppMotion.state(reduceMotion), value: selected)
         .listRowInsets(EdgeInsets(top: 1, leading: 2, bottom: 1, trailing: 2))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("nav-\(item)")
@@ -134,7 +134,7 @@ private struct SidebarSettingsFooter: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { settingsHovered = $0 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: settingsHovered)
+                .animation(AppMotion.hover(reduceMotion), value: settingsHovered)
                 .help(reminders.syncAttention.map { "设置 (⌘,) · \($0)" } ?? "设置 (⌘,)")
                 .accessibilityLabel(reminders.syncAttention.map { "设置，\($0)" } ?? "设置")
                 .accessibilityIdentifier("openSettings")
