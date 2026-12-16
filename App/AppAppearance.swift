@@ -118,15 +118,18 @@ enum CanvasBackdrop: String, CaseIterable, Equatable, Sendable {
     static let preference = "CanvasBackdrop"
     static let defaultBackdrop = CanvasBackdrop.glow
 
+    /// `glow` keeps its stored value; each theme decides what its texture looks like.
     var label: String {
         switch self {
         case .plain: "纯净"
-        case .glow: "柔光"
+        case .glow: "质感"
         case .dots: "点阵"
         }
     }
 }
 
+/// Theme canvas, its texture and the optional dot grid. Only the workspace canvas is textured;
+/// rows, the entry bar and calendar cells keep their plain surfaces.
 struct WorkspaceCanvasBackground: View {
     var theme: AppTheme
     var backdrop: CanvasBackdrop
@@ -137,38 +140,84 @@ struct WorkspaceCanvasBackground: View {
         ZStack {
             theme.canvas(colorScheme)
             if backdrop != .plain {
-                glowOverlay
+                texture
             }
             if backdrop == .dots {
                 dotGridOverlay
             }
         }
+        .compositingGroup()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private var glowOverlay: some View {
-        let isDark = colorScheme == .dark
+    @ViewBuilder
+    private var texture: some View {
+        let dark = colorScheme == .dark
         let factor: Double = backdrop == .dots ? 0.55 : 1.0
-        let primaryOpacity = (isDark ? 0.12 : 0.068) * factor
-        let secondaryOpacity = (isDark ? 0.065 : 0.040) * factor
-        return GeometryReader { proxy in
+        switch theme {
+        case .indigo:
+            glow(top: theme.accent, opacity: (dark ? 0.12 : 0.068) * factor,
+                 bottom: theme.secondaryAccent, opacity: (dark ? 0.065 : 0.040) * factor)
+        case .warmPaper:
+            let warm = Color(red: 0.86, green: 0.58, blue: 0.30)
+            glow(top: warm, opacity: (dark ? 0.06 : 0.07) * factor,
+                 bottom: warm, opacity: (dark ? 0.035 : 0.045) * factor)
+            grain(.fiber, opacity: dark ? 0.06 : 0.085)
+        case .pine:
+            LinearGradient(
+                stops: [
+                    .init(color: theme.secondaryAccent.opacity((dark ? 0.10 : 0.075) * factor), location: 0),
+                    .init(color: theme.accent.opacity((dark ? 0.035 : 0.025) * factor), location: 0.45),
+                    .init(color: .clear, location: 0.8)
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            grain(.fine, opacity: dark ? 0.04 : 0.06)
+        case .dusk:
+            let ember = Color(red: 0.93, green: 0.48, blue: 0.32)
+            let sky = Color(red: 0.42, green: 0.44, blue: 0.80)
+            LinearGradient(
+                stops: [
+                    .init(color: sky.opacity((dark ? 0.07 : 0.05) * factor), location: 0),
+                    .init(color: .clear, location: 0.45),
+                    .init(color: theme.accent.opacity((dark ? 0.04 : 0.03) * factor), location: 0.72),
+                    .init(color: ember.opacity((dark ? 0.10 : 0.085) * factor), location: 1)
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+        case .slate:
+            grain(.fine, opacity: dark ? 0.05 : 0.075)
+        }
+    }
+
+    private func glow(top: Color, opacity topOpacity: Double, bottom: Color, opacity bottomOpacity: Double) -> some View {
+        GeometryReader { proxy in
             let maxDimension = max(proxy.size.width, proxy.size.height)
             ZStack {
                 RadialGradient(
-                    colors: [theme.accent.opacity(primaryOpacity), .clear],
+                    colors: [top.opacity(topOpacity), .clear],
                     center: UnitPoint(x: 0.82, y: -0.08),
                     startRadius: 0,
                     endRadius: max(120, maxDimension * (compact ? 0.95 : 0.68))
                 )
                 RadialGradient(
-                    colors: [theme.secondaryAccent.opacity(secondaryOpacity), .clear],
+                    colors: [bottom.opacity(bottomOpacity), .clear],
                     center: UnitPoint(x: 0.18, y: 1.05),
                     startRadius: 0,
                     endRadius: max(100, maxDimension * (compact ? 0.8 : 0.55))
                 )
             }
         }
+    }
+
+    /// Light mode darkens with multiply; dark mode lifts with screen at a lower strength so the
+    /// canvas does not turn muddy.
+    private func grain(_ kind: CanvasGrain, opacity: Double) -> some View {
+        Image(decorative: kind.tile(dark: colorScheme == .dark), scale: CanvasGrain.scale)
+            .resizable(resizingMode: .tile)
+            .blendMode(colorScheme == .dark ? .screen : .multiply)
+            .opacity(opacity)
     }
 
     private var dotGridOverlay: some View {
@@ -200,6 +249,106 @@ struct WorkspaceCanvasBackground: View {
                 endPoint: .bottom
             )
         }
+    }
+}
+
+/// Procedural grain tiles, generated on first use with a fixed seed and tiled by Core Animation,
+/// so the canvas never draws grain per frame and no image assets are shipped.
+///
+/// Each tile is an intensity map of sparse specks (and, for paper, short fibers). Light mode
+/// multiplies the inverted map, dark mode screens the map itself. Sparse specks give visible grain
+/// while shifting the average canvas color far less than uniform noise would.
+enum CanvasGrain {
+    case fine, fiber
+
+    static let scale: CGFloat = 2
+
+    func tile(dark: Bool) -> CGImage {
+        switch (self, dark) {
+        case (.fine, false): Self.fineLight
+        case (.fine, true): Self.fineDark
+        case (.fiber, false): Self.fiberLight
+        case (.fiber, true): Self.fiberDark
+        }
+    }
+
+    private static let fineMap = intensityMap(seed: 0x5EED_0001, fibers: 0)
+    private static let fiberMap = intensityMap(seed: 0x5EED_0002, fibers: 360)
+    private static let fineLight = image(fineMap, inverted: true)
+    private static let fineDark = image(fineMap, inverted: false)
+    private static let fiberLight = image(fiberMap, inverted: true)
+    private static let fiberDark = image(fiberMap, inverted: false)
+
+    private static let pixels = 512
+
+    private static func intensityMap(seed: UInt64, fibers: Int) -> [UInt8] {
+        var rng = SplitMix64(seed: seed)
+        let size = pixels
+        var map = [UInt8](repeating: 0, count: size * size)
+        for index in map.indices {
+            let speck = rng.unit() < 0.16
+            let value = speck ? 0.3 + rng.unit() * 0.7 : rng.unit() * 0.08
+            map[index] = UInt8(value * 255)
+        }
+        guard fibers > 0 else { return map }
+        map.withUnsafeMutableBytes { bytes in
+            let context = CGContext(
+                data: bytes.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            )!
+            let extent = CGFloat(size)
+            context.setLineCap(.round)
+            for _ in 0..<fibers {
+                let start = CGPoint(x: rng.unit() * extent, y: rng.unit() * extent)
+                let angle = rng.unit() * .pi * 2
+                let length = 10 + rng.unit() * 36
+                let bend = (rng.unit() - 0.5) * length * 0.6
+                let end = CGPoint(x: start.x + cos(angle) * length, y: start.y + sin(angle) * length)
+                let control = CGPoint(x: (start.x + end.x) / 2 - sin(angle) * bend,
+                                      y: (start.y + end.y) / 2 + cos(angle) * bend)
+                context.setStrokeColor(gray: 1, alpha: 0.15 + rng.unit() * 0.25)
+                context.setLineWidth(0.7 + rng.unit() * 0.9)
+                // Repeat across the edges so strands wrap and the tile has no seams.
+                for dx in [-extent, 0, extent] {
+                    for dy in [-extent, 0, extent] {
+                        context.move(to: CGPoint(x: start.x + dx, y: start.y + dy))
+                        context.addQuadCurve(to: CGPoint(x: end.x + dx, y: end.y + dy),
+                                             control: CGPoint(x: control.x + dx, y: control.y + dy))
+                    }
+                }
+                context.strokePath()
+            }
+        }
+        return map
+    }
+
+    private static func image(_ map: [UInt8], inverted: Bool) -> CGImage {
+        let bytes = inverted ? map.map { 255 - $0 } : map
+        let provider = CGDataProvider(data: Data(bytes) as CFData)!
+        return CGImage(
+            width: pixels, height: pixels, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: pixels,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!
+    }
+}
+
+private struct SplitMix64 {
+    var state: UInt64
+
+    init(seed: UInt64) { state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    /// Uniform value in [0, 1).
+    mutating func unit() -> CGFloat {
+        CGFloat(next() >> 11) / CGFloat(1 << 53)
     }
 }
 

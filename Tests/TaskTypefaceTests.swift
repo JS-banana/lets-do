@@ -124,5 +124,6 @@ final class TaskTypefaceTests: XCTestCase {
         XCTAssertEqual(Set(CanvasBackdrop.allCases.map(\.label)).count, CanvasBackdrop.allCases.count)
         XCTAssertEqual(AppTheme.allCases.count, 5)
         XCTAssertEqual(CanvasBackdrop.allCases.count, 3)
+        XCTAssertEqual(CanvasBackdrop.glow.label, "质感")
     }
 }
