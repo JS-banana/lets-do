@@ -255,7 +255,7 @@ private struct MonthGrid: View {
             }
         }
         .disabled(!day.supportsCalendarGrid)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hoveredDay == day)
+        .animation(AppMotion.hover(reduceMotion), value: hoveredDay == day)
         .overlay { Rectangle().stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5).allowsHitTesting(false) }
     }
 

@@ -151,7 +151,7 @@ struct WeekView: View {
                         drag.layout.content = $0
                     }
                     .contentShape(Rectangle())
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hoveredDay)
+                    .animation(AppMotion.hover(reduceMotion), value: hoveredDay)
                     .dropDestination(for: String.self) { values, point in
                         guard let value = values.first,
                               let id = UUID(uuidString: value),

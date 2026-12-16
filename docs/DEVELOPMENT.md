@@ -47,6 +47,7 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 |---|---|
 | `App/TodoApp.swift`、`App/AppModel.swift` | 应用启动、会话绑定和任务操作 |
 | `App/MainView.swift`、`App/TaskSidebar.swift` | 主窗口、分栏与导航 |
+| `App/AppMotion.swift` | 共用动效档位与「减少动态效果」下的退化，视图不直接写时长或 `.move` |
 | `App/WeekView.swift`、`App/WeekLayout.swift`、`App/MonthView.swift` | 周历的单日列与跨日条、拖放和月历 |
 | `App/TaskDetailView.swift`、`App/TaskEditSession.swift` | 已有任务详情、跨窗口编辑、历史恢复与提交 |
 | `App/CaptureDraft.swift`、`App/QuickCaptureView.swift` | 主窗口与快速记录共用的新建草稿、标题日期识别 |
