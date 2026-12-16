@@ -52,7 +52,7 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 | `App/CaptureDraft.swift`、`App/QuickCaptureView.swift` | 主窗口与快速记录共用的新建草稿、标题日期识别 |
 | `App/TaskWritingText.swift`、`App/TaskWritingEditor.swift`、`App/TaskEditorControls.swift` | 文本与选区规则、原生编辑器、日期与操作控件 |
 | `App/TodoFilter.swift`、`App/BriefTemplate.swift` | 待办的备选筛选、正文搜索与独立说明模板 |
-| `App/SettingsView.swift`、`App/AppearanceSettings.swift`、`App/AppAppearance.swift`、`App/AboutView.swift` | 设置、字体范围与预览、备份、版本信息 |
+| `App/SettingsView.swift`、`App/AppearanceSettings.swift`、`App/AppAppearance.swift`、`App/AboutView.swift` | 设置、字体范围、主题与画布质感、预览、备份、版本信息 |
 | `App/MacReminderSource.swift`、`App/MacReminders.swift`、`App/MacRemindersView.swift` | EventKit 接口、同步与关联、操作界面 |
 | `App/MacUpdates.swift`、`MacUpdater/` | 主应用的检查更新入口、运行 Sparkle 的独立助手 |
 | `Shared/StoreSession.swift` | 配置、进程角色、路径、命名空间与共享会话 |

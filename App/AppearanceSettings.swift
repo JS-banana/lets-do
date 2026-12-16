@@ -25,7 +25,7 @@ struct AppearanceSettings: View {
                         ThemeSwatchPicker(selection: $theme)
                             .frame(width: 390, height: 28)
                     }
-                    choice("画布点缀", id: "canvasBackdrop", selection: $backdrop,
+                    choice("画布", id: "canvasBackdrop", selection: $backdrop,
                            options: CanvasBackdrop.allCases.map { ($0.label, $0) })
                     choice("字体", id: "taskFontFamily", selection: $fontFamily,
                            options: [("系统字体", .system), ("手写体", .handwriting)],
@@ -265,7 +265,7 @@ private struct AppearancePreview: View {
                 .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("外观预览，主题\(theme.label)，画布点缀\(backdrop.label)，今天，整理周末的 City Walk 路线。")
+        .accessibilityLabel("外观预览，主题\(theme.label)，画布\(backdrop.label)，今天，整理周末的 City Walk 路线。")
         .accessibilityIdentifier("appearancePreview")
     }
 
