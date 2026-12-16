@@ -14,7 +14,7 @@
 ## 文档地图
 
 - [README](README.md) 介绍产品和下载入口。[使用指南](docs/USAGE.md) 说明安装、日常操作、提醒事项和备份。
-- [开发说明](docs/DEVELOPMENT.md) 记录配置、源码、数据规则和验证边界。[产品与界面设计](docs/PRODUCT-DESIGN.md) 说明任务语义和界面交互。
+- [开发说明](docs/DEVELOPMENT.md) 记录配置、源码、数据规则和验证边界。[产品与界面设计](docs/PRODUCT-DESIGN.md) 说明任务语义和界面交互。改界面前先读[界面语言](docs/DESIGN.md)，其中记录观感、信号、已定决定和否决过的方案。
 - [Mac 分发说明](docs/MAC-DISTRIBUTION.md) 定义容器、更新助手和系统验收。[提醒事项实现](docs/MAC-REMINDERS.md) 说明 EventKit 关联、权限和真机验收。
 - [更新记录](CHANGELOG.md) 面向升级用户。准备发版时按[发布说明](docs/RELEASING.md)填写对应版本、验收候选并核对更新清单。
 
