@@ -7,8 +7,9 @@
 ## 协作
 
 - 默认用中文。先看当前差异和相关流程，保留他人改动。同一时间只有一个编码代理，只读审查可以并行。本机 shell 遵循使用者的工具约定，CI 使用 runner 自带工具。
-- PR 用 squash 合入。叠放的 PR 在前一个合入后用 `git rebase --onto` 移到新基线。更改 PR 的 base 后，关闭再重新打开 PR 以触发 CI。
-- 方案放在 `.build/plans/`。合入后把仍有效的约束写回负责该主题的文档。按读者用途整理，入口只放摘要和链接。
+- PR 用 squash 合入。叠放的 PR 一律开成以 `main` 为 base 的草稿，前一个合入后用 `git rebase --onto` 移到新基线再转为可合入；base 设为叠放分支时，合入只会进那个分支。更改 PR 的 base 后，关闭再重新打开 PR 以触发 CI。
+- macOS 检查被取消、注解为「not acquired by Runner」时，是 GitHub 托管 runner 容量不足，不是代码问题：重跑即可，避免同时触发多个 macOS 任务。
+- 方案放在 `.build/plans/`，交接文件为 `.build/plans/handoff.md`。合入后把仍有效的约束写回负责该主题的文档。按读者用途整理，入口只放摘要和链接。
 
 ## 文档地图
 
