@@ -25,6 +25,10 @@ struct SetTaskCompletedIntent: AppIntent {
             }
             let store = try TaskStore(directory: session.directory(), isExtension: true, session: session)
             defer { try? store.close() }
+            // An older timeline can still show a task that has since become unreadable.
+            guard try !store.readableSnapshots().unreadableIDs.contains(id) else {
+                throw AppError.unavailable("这条任务暂不可读，请打开 Let’s Do 查看。")
+            }
             let actionID = try store.setCompleted(id: id, completed: completed)
             store.record("intent.complete", id: id, actionID: actionID,
                          outcome: "local-committed")
