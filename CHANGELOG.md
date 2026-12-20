@@ -2,6 +2,17 @@
 
 记录影响使用和升级的变化。安装包、发布日期与各版实测范围见 [GitHub Releases](https://github.com/JS-banana/lets-do/releases)。
 
+## 0.5.13
+
+从 0.4.x 升级前，请先保存草稿并导出备份。升级后的任务库无法用旧版打开。
+
+- 恢复 JSON 备份后，重新选择原清单并开启同步。找回原提醒时，手机上改过的标题会同步回 Mac。
+- 在 Mac 上改名后如果同步失败，点「重新同步」会把新标题发到原提醒。若有多条提醒指向同一任务，应用会保留原关联，等你核对。
+- 自动创建提醒失败后，关闭同步再手动重试，提醒会带上任务当前的日期和时间。即使发送后意外中断，下次同步也能识别你后来在手机上改的标题和日期。
+- 个别任务暂时无法读取时，其他任务仍可手动发送到提醒事项。小组件会提示你打开应用查看无法读取的任务，保留它的完成状态。
+
+After restoring a backup, reconnect to the original Reminders list to keep titles you changed on your phone. Retrying a sync preserves pending Mac edits and scheduled times. Unreadable tasks no longer block other tasks from being sent. If you’re upgrading from 0.4.x, save drafts and export a backup first.
+
 ## 0.5.10
 
 - 在「设置 → 外观」选择配色主题（默认、暖纸、松雾、暮霞、石墨）和画布（纯净、质感、点阵）。每个主题自带一种质感，例如暖纸的纸纹、松雾的薄雾和石墨的细颗粒。侧栏、日历、按钮和输入框跟随主题，浅色模式下日历格、详情和输入框的底色也带上主题色调，主题色文字略深一些，更容易看清；桌面小组件保持默认配色。
