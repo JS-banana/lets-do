@@ -994,6 +994,11 @@ extension MacRemindersTests {
                 await tool.refresh()
                 XCTAssertEqual(tool.handoffStatus(for: id), .needsReview)
                 source.assertWrites(sends: 1, updates: 0, removes: 0)
+                if keepOriginal {
+                    await tool.resetHandoff(id)
+                    XCTAssertEqual(tool.handoffStatus(for: id), .needsReview)
+                    XCTAssertEqual(try exports(in: store)[id]?.externalID, original.externalID)
+                }
                 try store.moveToTrash(id: id)
                 await tool.refresh()
                 XCTAssertEqual(source.items, keepOriginal ? [original, copy] : [copy])
@@ -1390,6 +1395,23 @@ extension MacRemindersTests {
         }
     }
 
+    func testRecoveredMarkerWithInvalidTitleDoesNotOverwriteEitherSide() async throws {
+        try await withList { store, source, tool in
+            let id = UUID()
+            try store.createTask(id: id, title: "备份标题")
+            let original = source.item("original", external: "external", title: "   ", marker: AppDestination.task(id).url)
+            source.items = [original]
+            await tool.setAutoSync(true)
+            try await refreshWithoutTaskWrites(tool, store: store)
+            XCTAssertEqual(try store.snapshots().first?.title, "备份标题")
+            XCTAssertEqual(source.items, [original])
+            source.items = [source.replacing(original, title: "手机补全的标题")]
+            await tool.refresh()
+            XCTAssertEqual(try store.snapshots().first?.title, "手机补全的标题")
+            source.assertWrites(sends: 0, updates: 0, removes: 0)
+        }
+    }
+
     func testImportedTaskRenamedOnMacStillPushesItsTitleWhenLinked() async throws {
         try await withList { store, source, tool in
             let original = source.item("from-A", external: "original", title: "导入时的标题")
@@ -1423,6 +1445,37 @@ extension MacRemindersTests {
             source.assertWrites(sends: 1, updates: 0, removes: 0, failedCreates: 1)
             await tool.setAutoSync(true)
             try await refreshWithoutTaskWrites(tool, store: store)
+            source.assertWrites(sends: 1, updates: 0, removes: 0, failedCreates: 1)
+        }
+    }
+
+    func testInterruptedManualRetryRecoversTheTitleAndTimeActuallySent() async throws {
+        try await withList { store, source, tool in
+            let id = UUID(), start = try Day("2026-11-20").date(in: .gmt).addingTimeInterval(20 * 3600)
+            try store.createTask(id: id, title: "最初预留")
+            source.failCreate = true
+            await tool.setAutoSync(true)
+            await tool.setAutoSync(false)
+            try store.updateTitle(id: id, title: "重试时发送")
+            let timed = TaskSchedule.timed(start: start, end: start.addingTimeInterval(3600), timeZoneID: "Asia/Taipei")
+            try store.scheduleTask(id: id, schedule: timed)
+            source.failCreate = false
+            source.failAfterSave = true
+            await tool.retryHandoff(id, due: nil)
+            let sent = try XCTUnwrap(source.items.first)
+            XCTAssertEqual(source.lastReminderDue, .time(start, timeZoneID: "Asia/Taipei"))
+            source.failAfterSave = false
+            let moved = try Day("2026-11-20")
+            source.items = [source.item(sent.id, external: sent.externalID, title: "手机稍后改名",
+                                        due: .day(moved), marker: sent.marker)]
+            let reopened = MacReminders(source: source)
+            reopened.attach(store)
+            await reopened.setAutoSync(true)
+            let task = try XCTUnwrap(store.snapshots().first)
+            XCTAssertEqual(task.title, "手机稍后改名")
+            XCTAssertEqual(task.schedule, .singleDay(moved))
+            XCTAssertEqual(try exports(in: store)[id]?.synced?.due, .day(moved))
+            try await refreshWithoutTaskWrites(reopened, store: store)
             source.assertWrites(sends: 1, updates: 0, removes: 0, failedCreates: 1)
         }
     }
@@ -1608,6 +1661,25 @@ extension MacRemindersTests {
             XCTAssertEqual(tool.handoffStatus(for: id), .sent)
             XCTAssertEqual(source.items.first?.title, "待重试")
             await tool.refresh()
+            source.assertWrites(sends: 1, updates: 1, removes: 0, failedUpdates: 1)
+        }
+    }
+
+    func testExplicitResetRetriesFailedRenameAgainstOriginalBaseline() async throws {
+        try await withList { store, source, tool in
+            let id = UUID()
+            try store.createTask(id: id, title: "原名")
+            await tool.setAutoSync(true)
+            try store.updateTitle(id: id, title: "Mac 改名")
+            source.failUpdate = true
+            await tool.refresh()
+            XCTAssertTrue(tool.canResetHandoff(for: id))
+            source.failUpdate = false
+            await tool.resetHandoff(id)
+            XCTAssertEqual(try store.snapshots().first?.title, "Mac 改名")
+            XCTAssertEqual(source.items.first?.title, "Mac 改名")
+            XCTAssertEqual(try exports(in: store)[id]?.synced?.title, "Mac 改名")
+            try await refreshWithoutTaskWrites(tool, store: store)
             source.assertWrites(sends: 1, updates: 1, removes: 0, failedUpdates: 1)
         }
     }

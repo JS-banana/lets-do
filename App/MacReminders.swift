@@ -117,6 +117,17 @@ final class MacReminders: ObservableObject {
         }
     }
 
+    // If confirmation is interrupted, the first fetch may already contain a later edit on the phone.
+    private static func pendingCreation(for task: TaskSnapshot) -> SyncedState {
+        let due = reminderDue(for: task.schedule)
+        let day: Day? = switch due {
+        case nil: nil
+        case let .day(day): day
+        case let .time(start, zone): Day(date: start, timeZone: TimeZone(identifier: zone) ?? .current)
+        }
+        return SyncedState(title: task.title, due: due, completed: false, reminder: ReminderDay(day: day))
+    }
+
     var syncAttention: String? {
         guard autoSync else { return nil }
         if !authorized { return busy && canRequestPermission ? nil : "提醒事项需要授权" }
@@ -262,6 +273,10 @@ final class MacReminders: ObservableObject {
     }
 
     func refresh(forPreview: Bool = false) async {
+        await refresh(forPreview: forPreview, resetting: nil)
+    }
+
+    private func refresh(forPreview: Bool, resetting reset: (id: UUID, link: ReminderExport, selected: MacReminderScope)?) async {
         guard !busy else { refreshQueued = true; return }
         let token = UUID()
         generation = token
@@ -348,6 +363,21 @@ final class MacReminders: ObservableObject {
             do { lock = try StoreFileLock(url: store.directory.appendingPathComponent("reminders-handoff.lock"), mode: LOCK_EX) }
             catch AppError.busy { return }
             defer { withExtendedLifetime(lock) {} }
+            // A failed update also needs review. Keep its baseline when this fetch verifies the original.
+            if let (id, expected, selected) = reset, verified[id] == nil, examined[id] == expected,
+               latest.selected == selected, let destination = fetched[selected], let original = fetched[expected.scope],
+               !original.contains(where: { $0.marker == expected.marker && $0.externalID == expected.externalID }),
+               destination.filter({ $0.marker == expected.marker }).count <= 1 {
+                try ReminderLinks.update(in: store.directory) { links in
+                    let writable = Set(source.lists().map(\.scope))
+                    guard links.autoSync == true, links.exports?[id] == expected, links.selected == selected,
+                          writable.contains(expected.scope), writable.contains(selected),
+                          try store.readableSnapshots().tasks.contains(where: { $0.id == id && $0.deletedAt == nil && !$0.isCompleted }) else {
+                        throw AppError.unavailable("清单或关联已变化，请刷新核对。")
+                    }
+                    links.exports?.removeValue(forKey: id)
+                }
+            }
             try synchronize(store: store, token: token, fetched: fetched, verified: verified,
                             examined: examined, selected: latest.selected)
         } catch { message = error.localizedDescription }
@@ -385,19 +415,9 @@ final class MacReminders: ObservableObject {
     }
 
     func resetHandoff(_ id: UUID) async {
-        guard let store, canResetHandoff(for: id), let expected = handoffs[id] else { return }
-        do {
-            try ReminderLinks.changeHandoff(in: store.directory) { links in
-                let writable = Set(source.lists().map(\.scope))
-                guard links.autoSync == true, links.exports?[id] == expected, writable.contains(expected.scope),
-                      let scope = links.selected, scope.listID == selectedListID, writable.contains(scope),
-                      try store.readableSnapshots().tasks.contains(where: { $0.id == id && $0.deletedAt == nil && !$0.isCompleted }) else {
-                    throw AppError.unavailable("清单或关联已变化，请刷新核对。")
-                }
-                links.exports?.removeValue(forKey: id)
-            }
-            await refresh()
-        } catch { message = error.localizedDescription }
+        guard canResetHandoff(for: id), let expected = handoffs[id],
+              let selected = lists.first(where: { $0.id == selectedListID }) else { return }
+        await refresh(forPreview: false, resetting: (id, expected, selected.scope))
     }
 
     // Keep both identity lookups scoped to lists successfully fetched in this round.
@@ -581,7 +601,6 @@ final class MacReminders: ObservableObject {
             case .ambiguous:
                 try saveExport(ReminderExport(scope: selected, marker: marker, due: nil), for: task.id, in: directory)
             case let .adopt(item, recovered):
-                // The persisted import already reserves this UUID and the original reminder's identity.
                 do { try adopt(item, for: task, recovered: recovered, marker: marker, store: store) }
                 catch { message = error.localizedDescription; unlinked += 1 }
             case .create:
@@ -677,44 +696,39 @@ final class MacReminders: ObservableObject {
     private func adopt(_ item: MacReminderCandidate, for task: TaskSnapshot, recovered: Bool,
                        marker: URL, store: TaskStore) throws {
         guard source.current(item.id) == item else { throw AppError.unavailable("原提醒已变化，请刷新核对。") }
-        let directory = store.directory
-        var patch = ReminderPatch()
         var title = task.title
-        if item.marker == nil { patch.marker = marker }
-        if item.title != task.title {
-            // A recovered marker has no baseline to tell which side changed, typically after a backup was
-            // restored into an empty library. The restored title is no newer than the backup, so keep the reminder's.
-            if recovered, let pulled = try? TaskStore.validTitle(item.title) { title = pulled }
-            else { patch.title = task.title }
-        }
-        let due = Self.reminderDue(for: task.schedule)
-        var link = ReminderExport(scope: item.scope, marker: marker, due: nil, externalID: item.externalID,
-                                  status: .sent, synced: SyncedState(title: item.title, due: due, completed: item.completed,
-                                                                    reminder: ReminderDay(day: item.dueDay)))
-        if item.marker == marker && !patch.isEmpty {
-            // A recovered marker may have no import reservation. Save its verified identity before editing.
-            try saveExport(link, for: task.id, in: directory)
-        }
-        if title != task.title { try store.updateTitle(id: task.id, title: title) }
         var saved = item
-        if !patch.isEmpty {
-            saved = try source.update(item.id, expecting: item.scope, marker: item.marker, externalID: item.externalID, patch)
+        if recovered {
+            // Without a baseline the backup may be stale. Never overwrite the reminder, even for a blank title.
+            if let pulled = try? TaskStore.validTitle(item.title), pulled != task.title {
+                try store.updateTitle(id: task.id, title: pulled)
+                title = pulled
+            }
+        } else {
+            // A persisted import reserves the original reminder's identity before we edit it.
+            var patch = ReminderPatch()
+            if item.marker == nil { patch.marker = marker }
+            if item.title != task.title { patch.title = task.title }
+            if !patch.isEmpty {
+                saved = try source.update(item.id, expecting: item.scope, marker: item.marker, externalID: item.externalID, patch)
+            }
         }
         guard saved.marker == marker, saved.externalID == item.externalID, saved.scope == item.scope else {
             throw AppError.unavailable("关联结果待核对，请刷新。")
         }
-        link.synced = SyncedState(title: title, due: due, completed: saved.completed,
-                                  reminder: ReminderDay(day: saved.dueDay))
-        try saveExport(link, for: task.id, in: directory)
+        let synced = SyncedState(title: title, due: Self.reminderDue(for: task.schedule), completed: saved.completed,
+                                 reminder: ReminderDay(day: saved.dueDay))
+        let link = ReminderExport(scope: item.scope, marker: marker, due: nil, externalID: item.externalID,
+                                  status: .sent, synced: synced)
+        try saveExport(link, for: task.id, in: store.directory)
         if saved.completed { refreshQueued = true }
     }
 
     private func createReminder(for task: TaskSnapshot, scope: MacReminderScope, marker: URL, directory: URL) throws {
-        let due = Self.reminderDue(for: task.schedule)
-        let initial = SyncedState(title: task.title, due: due, completed: false)
+        let initial = Self.pendingCreation(for: task)
         var link = ReminderExport(scope: scope, marker: marker, due: nil, pendingCreation: initial)
         try saveExport(link, for: task.id, in: directory)
-        let item = try source.create(title: task.title, due: due, marker: marker, in: scope)
+        let item = try source.create(title: task.title, due: initial.due, marker: marker, in: scope)
         guard item.scope == scope, item.marker == marker, !item.externalID.isEmpty else {
             throw AppError.unavailable("发送结果待核对，请刷新。")
         }
@@ -768,7 +782,7 @@ final class MacReminders: ObservableObject {
             let initial = try ReminderLinks.read(from: store.directory)
             guard initial.autoSync != true else { throw AppError.unavailable("已开启提醒事项同步。") }
             let previous = initial.exports?[id]
-            let reservation: ReminderExport
+            var reservation: ReminderExport
             if retryConfirmedByUser {
                 guard let previous, previous.externalID == nil else {
                     throw AppError.unavailable("仅可重试尚未确认的发送。")
@@ -788,46 +802,40 @@ final class MacReminders: ObservableObject {
             guard source.authorized, source.lists().contains(where: { $0.scope == scope }) else {
                 throw AppError.unavailable("清单或授权已变化。")
             }
+            let readable = try store.readableSnapshots()
+            guard !readable.unreadableIDs.contains(id) else { throw AppError.unavailable("这条任务暂不可读，没有发送。") }
             let matches = existing.filter { $0.scope == scope && $0.marker == reservation.marker }
             if !matches.isEmpty {
                 guard retryConfirmedByUser, matches.count == 1 else {
                     throw AppError.unavailable("清单中已有相同的任务链接，请核对已有提醒。")
                 }
-                _ = try reconcile(id, link: reservation, matches: matches, store: store, readable: store.readableSnapshots())
+                _ = try reconcile(id, link: reservation, matches: matches, store: store, readable: readable)
                 message = handoffStatus(for: id) == .sent ? "已找到原提醒。" : "原提醒的身份仍待核对。"
                 return
             }
-            let readable = try store.readableSnapshots()
-            guard !readable.unreadableIDs.contains(id) else { throw AppError.unavailable("这条任务暂不可读，没有发送。") }
             guard let task = readable.tasks.first(where: { $0.id == id }),
                   task.deletedAt == nil, !task.isCompleted else {
                 throw AppError.unavailable("只能发送当前库中未完成的任务。")
             }
-            // Reserve before calling EventKit. An ordinary retry never creates a second reminder.
+            // A retry can be interrupted after EventKit saves. Reserve exactly what we are about to send.
+            if reservation.pendingCreation != nil {
+                reservation.pendingCreation = Self.pendingCreation(for: task)
+            }
             try ReminderLinks.update(in: store.directory) { links in
-                if retryConfirmedByUser {
-                    guard let pending = links.exports?[id], pending.externalID == nil, pending.scope == scope,
-                          pending.marker == reservation.marker else { throw AppError.unavailable("发送状态已变化。") }
-                } else {
-                    guard links.selected == scope, links.exports?[id] == nil else {
-                        throw AppError.unavailable("清单或发送状态已变化，请刷新。")
-                    }
-                    if links.exports == nil { links.exports = [:] }
-                    links.exports?[id] = reservation
+                guard links.exports?[id] == previous, retryConfirmedByUser || links.selected == scope else {
+                    throw AppError.unavailable("清单或发送状态已变化，请刷新。")
                 }
+                if links.exports == nil { links.exports = [:] }
+                links.exports?[id] = reservation
             }
             handoffStates[id] = .needsReview
             handoffs[id] = reservation
-            // An automatic creation reserved no manual day; its retry sends the task's own date or time.
-            let automatic = reservation.pendingCreation != nil
-            let due = automatic ? Self.reminderDue(for: task.schedule) : reservation.due.map(ReminderDue.day)
+            let due = reservation.pendingCreation?.due ?? reservation.due.map(ReminderDue.day)
             let item = try source.create(title: task.title, due: due, marker: reservation.marker, in: scope)
             guard item.scope == scope, item.marker == reservation.marker, !item.externalID.isEmpty else {
                 throw AppError.unavailable("发送结果待核对，请刷新。")
             }
-            let created = automatic ? SyncedState(title: task.title, due: due, completed: false,
-                                                  reminder: ReminderDay(day: item.dueDay)) : nil
-            try confirm(id, externalID: item.externalID, directory: store.directory, created: created)
+            try confirm(id, externalID: item.externalID, directory: store.directory, createdDay: ReminderDay(day: item.dueDay))
             message = "已发送到提醒事项。"
         } catch {
             guard isCurrent(token, store: store) else { return }
@@ -835,7 +843,7 @@ final class MacReminders: ObservableObject {
         }
     }
 
-    private func confirm(_ id: UUID, externalID: String, directory: URL, created: SyncedState? = nil) throws {
+    private func confirm(_ id: UUID, externalID: String, directory: URL, createdDay: ReminderDay? = nil) throws {
         try ReminderLinks.update(in: directory) { links in
             guard let record = links.exports?[id], record.externalID == nil || record.externalID == externalID else {
                 throw AppError.unavailable("提醒事项身份不一致，请核对原清单。")
@@ -844,7 +852,8 @@ final class MacReminders: ObservableObject {
                 $0.externalID = externalID
                 $0.status = .sent
                 if let initial = $0.pendingCreation {
-                    $0.synced = created ?? initial
+                    $0.synced = initial
+                    if let createdDay { $0.synced?.reminder = createdDay }
                     $0.pendingCreation = nil
                 }
             }
