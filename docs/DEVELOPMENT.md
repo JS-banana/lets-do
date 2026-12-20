@@ -17,7 +17,7 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 | `Local` | `LetsDo` | `com.panion.letsdo.dev` | `letsdo-dev` | 用户 Application Support 下的 `LetsDo/Local/` |
 | `MacDistribution` | `LetsDoDistribution` | `com.panion.letsdo` | `letsdo` | 主应用与 Widget 共用分发库，见 [Mac 分发说明](MAC-DISTRIBUTION.md#单库与共享门禁) |
 
-两个 scheme 的 Archive 都使用 `MacDistribution`。运行时，`LetsDo` 使用 `Local`，`LetsDoDistribution` 使用 `MacDistribution`。Test Action 使用 `Local`，通过 `LETSDO_UNIT_TEST_HOST=1` 跳过宿主自动开库，由测试创建临时 TaskStore。
+两个 scheme 的 Archive 都使用 `MacDistribution`。Run 和 Profile 都使用 `Local`，Xcode 里点运行不会打开日常的分发库，分发版通过打包候选验收。Test Action 使用 `Local`，通过 `LETSDO_UNIT_TEST_HOST=1` 跳过宿主自动开库，由测试创建临时 TaskStore。
 
 ## 隔离运行
 

@@ -17,12 +17,12 @@
       <EnvironmentVariable key="LETSDO_UNIT_TEST_HOST" value="1" isEnabled="YES" />
     </EnvironmentVariables>
   </TestAction>
-  <LaunchAction buildConfiguration="MacDistribution" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES">
+  <LaunchAction buildConfiguration="Local" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES">
     <BuildableProductRunnable runnableDebuggingMode="0">
       <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="27D0266E73126522FCB212A2" BuildableName="Let's Do.app" BlueprintName="LetsDo" ReferencedContainer="container:Todo.xcodeproj" />
     </BuildableProductRunnable>
   </LaunchAction>
-  <ProfileAction buildConfiguration="MacDistribution" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES">
+  <ProfileAction buildConfiguration="Local" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES">
     <BuildableProductRunnable runnableDebuggingMode="0">
       <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="27D0266E73126522FCB212A2" BuildableName="Let's Do.app" BlueprintName="LetsDo" ReferencedContainer="container:Todo.xcodeproj" />
     </BuildableProductRunnable>
