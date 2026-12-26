@@ -244,12 +244,102 @@ final class TaskStore {
         return completionActionID
     }
 
-    func moveToTrash(id: UUID) throws {
-        try mutate("task.trash", id: id) { $0.setValue(Date(), forKey: "deletedAt") }
+    struct CompletionChange: Equatable, Sendable {
+        let previousCompletedAt: Date?
+        let committedCompletedAt: Date?
+        let committedUpdatedAt: Date
+    }
+
+    /// Commits a completion toggle and returns the exact pre/post timestamps in one write lock.
+    /// Returns `nil` when another entry already moved the task to the requested completion state.
+    func toggleCompletionForUndo(id: UUID, completed: Bool) throws -> CompletionChange? {
+        try write("task.complete", id: id) { _ in
+            let items = try matching(id)
+            guard let rep = primary(items),
+                  items.allSatisfy({ $0.value(forKey: "deletedAt") == nil }) else {
+                throw items.isEmpty ? AppError.missingTask : AppError.trashed
+            }
+            let previous = rep.value(forKey: "completedAt") as? Date
+            if completed && previous != nil { return nil }
+            if !completed && previous == nil { return nil }
+            let now = Date()
+            let next: Date? = completed ? now : nil
+            for item in items {
+                item.setValue(next, forKey: "completedAt")
+                item.setValue(now, forKey: "updatedAt")
+            }
+            return CompletionChange(previousCompletedAt: previous,
+                                    committedCompletedAt: next,
+                                    committedUpdatedAt: now)
+        }
+    }
+
+    @discardableResult
+    func moveToTrash(id: UUID) throws -> Date {
+        try write("task.trash", id: id) { _ in
+            let items = try matching(id)
+            guard !items.isEmpty else { throw AppError.missingTask }
+            guard items.allSatisfy({ $0.value(forKey: "deletedAt") == nil }) else { throw AppError.trashed }
+            let deletedAt = Date()
+            for item in items {
+                item.setValue(deletedAt, forKey: "deletedAt")
+                item.setValue(deletedAt, forKey: "updatedAt")
+            }
+            return deletedAt
+        }
     }
 
     func restoreTask(id: UUID) throws {
         try mutate("task.restore", id: id, allowTrashed: true) { $0.setValue(nil, forKey: "deletedAt") }
+    }
+
+    /// Atomically restores a previous completion timestamp only when the task is still active
+    /// and matches the committed completion state (plus `expectedUpdatedAt` when undoing a reopen).
+    @discardableResult
+    func undoCompletion(id: UUID, expectedCompletedAt: Date?, expectedUpdatedAt: Date?,
+                        restoreCompletedAt: Date?) throws -> Bool {
+        try write("task.undoComplete", id: id) { _ in
+            let items = try matching(id)
+            guard let rep = primary(items),
+                  items.allSatisfy({ $0.value(forKey: "deletedAt") == nil }),
+                  Self.sameTimestamp(rep.value(forKey: "completedAt") as? Date, expectedCompletedAt),
+                  expectedUpdatedAt.map({ Self.sameTimestamp(rep.value(forKey: "updatedAt") as? Date, $0) }) ?? true else {
+                return false
+            }
+            for item in items {
+                item.setValue(restoreCompletedAt, forKey: "completedAt")
+                item.setValue(Date(), forKey: "updatedAt")
+            }
+            return true
+        }
+    }
+
+    /// Atomically clears a tombstone only when it still matches the exact deletion timestamp
+    /// and the undo deadline has not elapsed.
+    @discardableResult
+    func undoMoveToTrash(id: UUID, expectedDeletedAt: Date, notAfter: Date? = nil) throws -> Bool {
+        try write("task.undoTrash", id: id) { _ in
+            if let notAfter, Date() > notAfter { return false }
+            let items = try matching(id)
+            guard let rep = primary(items),
+                  items.allSatisfy({ $0.value(forKey: "deletedAt") != nil }),
+                  Self.sameTimestamp(rep.value(forKey: "deletedAt") as? Date, expectedDeletedAt) else {
+                return false
+            }
+            for item in items {
+                item.setValue(nil, forKey: "deletedAt")
+                item.setValue(Date(), forKey: "updatedAt")
+            }
+            return true
+        }
+    }
+
+    nonisolated static func sameTimestamp(_ lhs: Date?, _ rhs: Date?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): return true
+        case let (a?, b?): return abs(a.timeIntervalSince(b)) < 0.001
+        default: return false
+        }
     }
 
     // A caller may reuse an action UUID only to retry the same write. History is saved

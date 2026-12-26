@@ -24,6 +24,9 @@ final class CaptureDraft: ObservableObject {
         set { bookmarkChoice = newValue; persist() }
     }
     @Published var mainWindowID: UUID?
+    /// Tracks when the standalone quick-capture window owns an empty draft's defaults so
+    /// passive main-window navigation does not overwrite them before the user types.
+    var quickWindowOpen = false
     private(set) var id = UUID()
     private weak var store: TaskStore?
     private var path: String?

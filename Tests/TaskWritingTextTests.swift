@@ -16,6 +16,29 @@ final class TaskWritingTextTests: XCTestCase {
         XCTAssertNil(TaskWritingText.previewLine(in: "\n\n  ", matching: ""))
     }
 
+    func testProjectPreviewSnippetCollapsesLinesAndCentersOnMatch() {
+        let note = "\n  用户和需求：创作者  \n\n使用流程：周末挑一个项目推进。\r\n验收标准：输出可直接执行。"
+        XCTAssertEqual(TaskWritingText.previewSnippet(in: note, matching: ""),
+                       "用户和需求：创作者 使用流程：周末挑一个项目推进。 验收标准：输出可直接执行。")
+        XCTAssertEqual(TaskWritingText.previewSnippet(in: note, matching: "标题里才有"),
+                       "用户和需求：创作者 使用流程：周末挑一个项目推进。 验收标准：输出可直接执行。")
+        XCTAssertEqual(TaskWritingText.previewSnippet(in: note, matching: "周末"),
+                       "使用流程：周末挑一个项目推进。 验收标准：输出可直接执行。")
+        let long = "标题\n" + String(repeating: "👩🏽‍💻", count: 200) + "Mac 版\n第二段说明"
+        XCTAssertEqual(TaskWritingText.previewSnippet(in: long, matching: "mac"),
+                       "…" + String(repeating: "👩🏽‍💻", count: 14) + "Mac 版 第二段说明")
+        XCTAssertNil(TaskWritingText.previewSnippet(in: "\n\n   ", matching: ""))
+    }
+
+    func testPlainTextForCopyFormatsTitleAndBody() {
+        XCTAssertEqual(TaskWriting(title: "整理设计方案", body: "").plainTextForCopy, "整理设计方案")
+        XCTAssertEqual(TaskWriting(title: "整理设计方案", body: "  \n\t ").plainTextForCopy, "整理设计方案")
+        XCTAssertEqual(TaskWriting(title: "整理设计方案", body: "第一行\n  第二行").plainTextForCopy,
+                       "整理设计方案\n\n第一行\n  第二行")
+        XCTAssertEqual(TaskWriting(title: "", body: "仅有正文").plainTextForCopy, "仅有正文")
+        XCTAssertEqual(TaskWriting(title: "   ", body: "\n\t  ").plainTextForCopy, "")
+    }
+
     private typealias Replacement = (range: NSRange, text: String)
 
     private func utf16Length(_ text: String) -> Int {

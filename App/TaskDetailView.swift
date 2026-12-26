@@ -49,6 +49,21 @@ struct TaskDetail: View {
     private var taskActions: some View {
         TaskEditorMenu {
             Text("创建于\(task.createdAt.formatted(.dateTime.year().month().day().locale(Locale(identifier: "zh_CN"))))")
+            if let deletedAt = task.deletedAt {
+                Text("删除于\(deletedAt.formatted(.dateTime.year().month().day().locale(Locale(identifier: "zh_CN"))))")
+                if task.schedule != .none {
+                    Text("原安排：\(AppStyle.scheduleLabel(task.schedule))")
+                }
+            }
+            Button("复制标题和正文", systemImage: "doc.on.doc") {
+                TaskWritingEditor.finishEditing()
+                let text = session.writing.plainTextForCopy
+                guard !text.isEmpty else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+            .disabled(session.writing.plainTextForCopy.isEmpty)
+            .accessibilityIdentifier("copyTaskText")
             if task.deletedAt == nil {
                 Menu {
                     TemplateChoices(editor: editor)
@@ -78,7 +93,7 @@ struct TaskDetail: View {
                 Button("移入回收站", systemImage: "trash", role: .destructive) {
                     TaskWritingEditor.finishEditing()
                     guard persistEditorDraft() else { return }
-                    if model.perform({ try $0.moveToTrash(id: task.id) }) { model.selection = nil }
+                    if model.moveToTrash(task) != nil { model.selection = nil }
                 }
                 .accessibilityIdentifier("trashTask")
             }
@@ -92,8 +107,9 @@ struct TaskDetail: View {
                 if task.deletedAt == nil {
                     TaskCompletionButton(task: task) {
                         TaskWritingEditor.finishEditing()
-                        guard persistEditorDraft() else { return }
-                        model.toggleCompletion(task)
+                        guard persistEditorDraft(), commitIfChanged() else { return }
+                        let current = model.tasks.first(where: { $0.id == task.id }) ?? task
+                        model.toggleCompletion(current)
                     }
                     .accessibilityIdentifier("detailCompletion")
                     Divider().frame(height: 15)
@@ -259,26 +275,32 @@ struct TaskDetail: View {
         commitContent(title: session.titleChange)
     }
 
-    /// Leaving the editor commits one revision. A restored draft whose title needs a
-    /// choice, an empty title or a trashed task stays a local draft instead.
-    private func commitIfChanged() {
+    /// Leaving the editor (or toggling completion from inside it) commits one revision when
+    /// edits can be saved automatically. A restored draft whose title needs a choice, an
+    /// empty title or a trashed task stays a local draft instead.
+    @discardableResult
+    private func commitIfChanged() -> Bool {
         guard hasCurrentStore, session.changed, !session.needsTitleChoice,
               session.writing.hasTitle,
-              let current = model.tasks.first(where: { $0.id == task.id }), current.deletedAt == nil else { return }
+              let current = model.tasks.first(where: { $0.id == task.id }), current.deletedAt == nil else { return true }
         // Another window may have committed or cleaned the shared draft; a failed commit
         // writes this editor's text back so it can be recovered on the next opening.
         if !commitContent(title: session.titleChange) {
             persistEditorDraft()
+            return false
         }
+        return true
     }
 
     @discardableResult
     private func closeDetail() -> Bool {
         guard model.selection == task.id else { return true }
         TaskWritingEditor.finishEditing()
-        // The draft must reach disk before closing; onDisappear then commits it. A failed
-        // commit reports its error and keeps the draft for the next opening.
+        // The draft must reach disk before closing; then commit synchronously so an outside
+        // click (such as toggling a list row) observes the saved state. A failed commit reports
+        // its error and keeps the draft for the next opening.
         guard persistEditorDraft() else { return false }
+        _ = commitIfChanged()
         model.selection = nil
         return true
     }

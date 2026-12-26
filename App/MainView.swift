@@ -21,7 +21,6 @@ struct MainView: View {
     @State private var earlierExpanded = true
     @State private var finishing: [UUID: UUID] = [:]
     @State private var destination = TaskDestination.today
-    @State private var todoFilter = TodoFilter.all
     @State private var section = Workspace.month
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var showingReminderImport = false
@@ -40,19 +39,12 @@ struct MainView: View {
 
     private var hasCaptureDraft: Bool { captureSession.content.hasText }
     private var captureInThisWindow: Bool { captureSession.mainWindowID == mainWindowID }
+    private var anotherEntryOwnsCapture: Bool {
+        captureSession.quickWindowOpen
+            || (captureSession.mainWindowID != nil && captureSession.mainWindowID != mainWindowID)
+    }
 
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private var showingBookmarks: Bool { destination == .todo && todoFilter == .bookmarked }
-
-    private var todoFilterSelection: Binding<TodoFilter> {
-        Binding(get: { todoFilter }, set: { next in
-            guard next != todoFilter, selectTask(nil),
-                  !captureInThisWindow || closeCaptureDrawer() else { return }
-            todoFilter = next
-            captureSession.begin(bookmarked: next == .bookmarked)
-        })
-    }
 
     private var destinationSelection: Binding<TaskDestination> {
         Binding(get: { destination }, set: { next in
@@ -77,40 +69,46 @@ struct MainView: View {
     private func navigate(_ next: TaskDestination) -> Bool {
         guard selectTask(nil) else { return false }
         TaskWritingEditor.finishEditing()
-        captureSession.mainWindowID = nil
+        if captureInThisWindow { captureSession.mainWindowID = nil }
         calendarDrawer = nil
         macSearchExpanded = false
         macSearchFocused = false
         search = ""
         finishing.removeAll()
         destination = next
-        todoFilter = .all
-        captureSession.begin(schedule: contextCaptureSchedule)
+        if !anotherEntryOwnsCapture {
+            captureSession.begin(schedule: contextCaptureSchedule, bookmarked: next == .projects)
+        }
         return true
     }
 
     private func collection(in page: TaskDestination, matching query: String) -> [TaskSnapshot] {
-        if page == .todo && (query.isEmpty || todoFilter == .bookmarked) {
-            return todoFilter.tasks(in: model.tasks, matching: query, including: query.isEmpty ? Set(finishing.keys) : [])
+        if page == .trash {
+            return ProjectList.trash(in: model.tasks, matching: query)
         }
         if !query.isEmpty {
-            let searchable = page == .trash ? model.tasks.filter { $0.deletedAt != nil } : model.active
-            return searchable.filter { $0.title.localizedStandardContains(query) }
+            return model.active.filter { $0.title.localizedStandardContains(query) }
         }
         switch page {
+        case .projects:
+            return ProjectList.open(in: model.tasks, including: Set(finishing.keys))
+        case .todo:
+            return ProjectList.todoOpen(in: model.tasks, including: Set(finishing.keys))
         case .completed:
-            return model.active.filter(\.isCompleted)
-                .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
-        case .trash:
-            return model.tasks.filter { $0.deletedAt != nil }
-        case .today: return model.active
-        case .calendar, .todo: return []
+            return ProjectList.completed(in: model.tasks)
+        case .today:
+            return model.active
+        case .calendar, .trash:
+            return []
         }
     }
 
     private var searchPrompt: String {
-        if showingBookmarks { return "搜索备选的标题和正文" }
-        return destination == .trash ? "搜索回收站" : "搜索任务标题"
+        switch destination {
+        case .projects: "搜索项目的标题和正文"
+        case .trash: "搜索回收站"
+        default: "搜索任务标题"
+        }
     }
 
     var body: some View {
@@ -124,14 +122,13 @@ struct MainView: View {
         .environment(\.locale, Locale(identifier: "zh_CN"))
         .background(theme.canvas(colorScheme))
         .onChange(of: model.storePath) { _, _ in
-            todoFilter = .all
             search = ""
             finishing.removeAll()
             showingReminderImport = false
         }
         .onChange(of: calendarDay) { _, _ in
             // A calendar cell can change the day and open capture with its own schedule.
-            if destination == .calendar && !captureInThisWindow && !hasCaptureDraft {
+            if destination == .calendar && !captureInThisWindow && !anotherEntryOwnsCapture && !hasCaptureDraft {
                 captureSession.begin(schedule: contextCaptureSchedule)
             }
         }
@@ -201,11 +198,11 @@ struct MainView: View {
                 }
             }
             .onChange(of: model.selection) { _, selected in
-                if selected != nil { captureSession.mainWindowID = nil }
+                if selected != nil && captureInThisWindow { captureSession.mainWindowID = nil }
             }
             .onChange(of: model.loaded) { _, loaded in
-                if loaded {
-                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
+                if loaded && !anotherEntryOwnsCapture {
+                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: destination == .projects)
                 }
             }
             .onChange(of: search) { _, value in
@@ -428,20 +425,19 @@ struct MainView: View {
             ToolbarSpacer(.flexible, placement: .primaryAction)
         }
         ToolbarItem(placement: .primaryAction) {
-            if let feedback = model.completionFeedback {
-                let description = (feedback.previousValue ? "撤销设为未完成：" : "撤销完成：") + feedback.title
+            if let feedback = model.undoFeedback {
                 Button("撤销", systemImage: "arrow.uturn.backward") {
                     finishing[feedback.taskID] = nil
-                    withAnimation(AppMotion.layout(reduceMotion)) { model.undoCompletion() }
+                    withAnimation(AppMotion.layout(reduceMotion)) { model.undoLastAction() }
                 }
                 .labelStyle(.titleAndIcon)
-                .help(description)
-                .accessibilityLabel(description)
-                .accessibilityIdentifier("undoCompletion")
+                .help(feedback.description)
+                .accessibilityLabel(feedback.description)
+                .accessibilityIdentifier("undoAction")
             }
         }
         if updates.updateAvailable {
-            if #available(macOS 26.0, *), model.completionFeedback != nil {
+            if #available(macOS 26.0, *), model.undoFeedback != nil {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
             ToolbarItem(placement: .primaryAction) {
@@ -551,7 +547,7 @@ struct MainView: View {
     private var quickEntry: some View {
         QuickEntryBar(
             captureSession: captureSession,
-            showingBookmarks: showingBookmarks,
+            isProjects: destination == .projects,
             contextCaptureSchedule: contextCaptureSchedule,
             focused: $quickEntryFocused,
             submitCount: quickEntrySubmitCount,
@@ -559,8 +555,9 @@ struct MainView: View {
             expand: beginContextCapture,
             onFocus: {
                 dismissWindow(id: "capture")
+                captureSession.quickWindowOpen = false
                 captureSession.mainWindowID = nil
-                captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
+                captureSession.begin(schedule: contextCaptureSchedule, bookmarked: destination == .projects)
             }
         )
     }
@@ -572,10 +569,10 @@ struct MainView: View {
     }
 
     private func saveCapture() -> Bool {
-        // A draft brought in from elsewhere may deliberately have no bookmark.
+        // A draft brought in from elsewhere or unmarked on the Projects page may not be a project.
         let bookmarked = captureSession.bookmarked
         guard captureSession.save(using: model) else { return false }
-        if showingBookmarks && !bookmarked { todoFilter = .all }
+        if destination == .projects && !bookmarked { destination = .todo }
         return true
     }
 
@@ -586,7 +583,7 @@ struct MainView: View {
         guard selectTask(nil) else { return }
         if saveCapture() {
             quickEntrySubmitCount += 1
-            captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
+            captureSession.begin(schedule: contextCaptureSchedule, bookmarked: destination == .projects)
             quickEntryFocused = true
         }
     }
@@ -601,44 +598,64 @@ struct MainView: View {
         var isCompleted: Bool { task.isCompleted && !finishing }
     }
 
-    private func collectionHeader(today: Day, tasks: [TaskSnapshot]) -> some View {
-        HStack(alignment: destination == .todo ? .center : .firstTextBaseline, spacing: 12) {
-            Text(query.isEmpty ? destination.rawValue : (showingBookmarks ? "备选搜索结果" : "搜索结果"))
+    private func collectionHeader(today: Day, count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(query.isEmpty ? destination.rawValue : (destination == .projects ? "项目搜索结果" : "搜索结果"))
                 .font(typeface.navigation(size: 24, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             if destination == .today && query.isEmpty {
                 Text(AppStyle.dayLabel(today) + " · " + AppStyle.weekdayLabel(today))
                     .foregroundStyle(.secondary)
             } else if !query.isEmpty {
-                Text("“\(query)” · \(tasks.count) 项").foregroundStyle(.secondary).lineLimit(1)
-            } else if destination == .todo && (showingBookmarks || TodoFilter.hasBookmarks(in: tasks)) {
-                // Keep an exit visible when the final bookmark disappears during review.
-                Picker("待办筛选", selection: todoFilterSelection) {
-                    ForEach(TodoFilter.allCases, id: \.self) { filter in
-                        Text(filter.rawValue).tag(filter)
-                    }
-                }
-                .labelsHidden().pickerStyle(.segmented).tint(theme.accent)
-                .frame(width: 116).accessibilityIdentifier("todoFilter")
+                Text("“\(query)” · \(count) 项").foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            if query.isEmpty && destination == .todo && !showingBookmarks {
+            if query.isEmpty && destination == .todo {
                 MacReminderImportEntry(reminders: model.reminders) { showingReminderImport = true }
             }
         }
     }
 
+    private func completedDateLabel(for task: TaskSnapshot) -> String? {
+        guard let completedAt = task.completedAt,
+              let label = AppStyle.dayLabel(for: completedAt) else { return nil }
+        return "完成于 " + label
+    }
+
+    private func deletedDateLabel(for task: TaskSnapshot) -> String? {
+        guard let deletedAt = task.deletedAt,
+              let label = AppStyle.dayLabel(for: deletedAt) else { return nil }
+        return "删除于 " + label
+    }
+
+    private func rowTrailingMeta(for task: TaskSnapshot) -> String? {
+        switch destination {
+        case .trash: return deletedDateLabel(for: task)
+        case .completed where query.isEmpty: return completedDateLabel(for: task)
+        default: return nil
+        }
+    }
+
     private func macTaskCollection(now: Date) -> some View {
         let today = Day(date: now, timeZone: .current)
-        let tasks = collection(in: destination, matching: query)
-        // Today and Todo group their rows; other pages and search results list them flat.
-        let sectioned = query.isEmpty && destination.hasQuickEntry
+        let projectSearch = (destination == .projects && !query.isEmpty)
+            ? ProjectList.search(in: model.tasks, matching: query) : nil
+        let tasks = projectSearch == nil ? collection(in: destination, matching: query) : []
+        let count = projectSearch?.totalCount ?? tasks.count
+        // Today and Todo group their rows by schedule; Projects, Completed, Trash and search list them flat.
+        let sectioned = query.isEmpty && (destination == .today || destination == .todo)
         let items = sectioned ? tasks.map { ListItem(task: $0, finishing: finishing[$0.id] != nil) } : []
         let overview = sectioned && destination == .today ? TodayTasks(items, on: today, timeZone: .current) : nil
         let groups = sectioned && destination == .todo ? TodoSections(items, on: today, timeZone: .current).groups : []
-        let isEmpty = overview.map { $0.scheduled.isEmpty && $0.earlier.isEmpty } ?? (sectioned ? groups.isEmpty : tasks.isEmpty)
+        let isEmpty: Bool = if let projectSearch {
+            projectSearch.isEmpty
+        } else if let overview {
+            overview.scheduled.isEmpty && overview.earlier.isEmpty
+        } else {
+            sectioned ? groups.isEmpty : tasks.isEmpty
+        }
         return VStack(spacing: 0) {
-            collectionHeader(today: today, tasks: tasks)
+            collectionHeader(today: today, count: count)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: 880)
                 .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12)
@@ -652,12 +669,34 @@ struct MainView: View {
                             .frame(width: space.size.width)
                             .position(x: space.size.width / 2, y: space.size.height * 0.4)
                     }
-                    .id(todoFilter)
                     .transition(.opacity)
                 } else {
                     WorkspaceScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            if sectioned {
+                            if let projectSearch {
+                                if !projectSearch.open.isEmpty {
+                                    LazyVStack(spacing: 0) {
+                                        ForEach(projectSearch.open) { task in
+                                            macTaskRow(task, today: today, showSchedule: task.schedule != .none,
+                                                       previewLines: 2, previewQuery: query)
+                                        }
+                                    }
+                                }
+                                if !projectSearch.completed.isEmpty {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        sectionHeader("已完成", count: projectSearch.completed.count)
+                                            .padding(.leading, 6)
+                                        LazyVStack(spacing: 0) {
+                                            ForEach(projectSearch.completed) { task in
+                                                macTaskRow(task, today: today, showSchedule: false,
+                                                           previewLines: 2, previewQuery: query,
+                                                           trailingMeta: completedDateLabel(for: task))
+                                            }
+                                        }
+                                    }
+                                    .accessibilityIdentifier("projectSearchCompleted")
+                                }
+                            } else if sectioned {
                                 if let overview {
                                     todaySections(overview, on: today)
                                 } else {
@@ -671,10 +710,23 @@ struct MainView: View {
                                         .accessibilityIdentifier("todoSection-\(section.group)")
                                     }
                                 }
+                            } else if destination == .projects {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(tasks) { task in
+                                        let isFinishing = finishing[task.id] != nil
+                                        macTaskRow(task, today: today, showSchedule: task.schedule != .none,
+                                                   previewLines: 2)
+                                            .disabled(isFinishing)
+                                            .allowsHitTesting(!isFinishing)
+                                    }
+                                }
                             } else {
                                 LazyVStack(spacing: 0) {
                                     ForEach(tasks) { task in
-                                        macTaskRow(task, today: today, showSchedule: task.schedule != .none)
+                                        let meta = rowTrailingMeta(for: task)
+                                        macTaskRow(task, today: today,
+                                                   showSchedule: meta == nil && task.schedule != .none,
+                                                   trailingMeta: meta)
                                     }
                                 }
                             }
@@ -683,11 +735,9 @@ struct MainView: View {
                         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
                         .frame(maxWidth: .infinity)
                     }
-                    .id(todoFilter)
                     .transition(.opacity)
                 }
             }
-            .animation(AppMotion.state(reduceMotion), value: todoFilter)
             .animation(AppMotion.state(reduceMotion), value: isEmpty)
         }
         .accessibilityIdentifier(query.isEmpty ? "collection-\(destination)" : "searchResults")
@@ -696,8 +746,9 @@ struct MainView: View {
     @ViewBuilder
     private func collectionEmpty(now: Date, finishedToday: Int) -> some View {
         if !query.isEmpty {
-            EmptyState(symbol: "magnifyingglass", motion: .swing, title: "没有找到匹配的任务",
-                       message: showingBookmarks ? "试试正文里提到的关键词。" : "试试更短的标题关键词。") {
+            EmptyState(symbol: "magnifyingglass", motion: .swing,
+                       title: destination == .projects ? "没有找到匹配的项目" : "没有找到匹配的任务",
+                       message: destination == .projects ? "试试标题或正文里提到的关键词。" : "试试更短的标题关键词。") {
                 Button("清除搜索") {
                     search = ""
                     macSearchFocused = true
@@ -716,12 +767,9 @@ struct MainView: View {
             case .today:
                 EmptyState(symbol: "sun.max", motion: .breathe, title: "\(Self.greeting(at: now))，今天还空着",
                            message: "在下方写下一件事，按回车安排到今天。")
-            case .todo where showingBookmarks:
-                EmptyState(symbol: "bookmark", motion: .drop, title: "还没有备选",
-                           message: "在下方添加，或给待办里的任务加书签。") {
-                    Button("查看全部") { todoFilterSelection.wrappedValue = .all }
-                        .accessibilityIdentifier("showAllTodo")
-                }
+            case .projects:
+                EmptyState(symbol: "flag", motion: .drop, title: "还没有项目",
+                           message: "在下方写下想法或需求，或把待办里的任务标为项目。")
             case .todo:
                 EmptyState(symbol: "list.bullet", title: "待办都清空了", message: "在下方记下一件事，按回车添加。")
             case .completed:
@@ -756,11 +804,16 @@ struct MainView: View {
     }
 
     @ViewBuilder
-    private func macTaskRow(_ task: TaskSnapshot, today: Day, showSchedule: Bool) -> some View {
+    private func macTaskRow(_ task: TaskSnapshot, today: Day, showSchedule: Bool,
+                            previewLines: Int = 1, previewQuery: String = "",
+                            trailingMeta: String? = nil) -> some View {
         let canPlan = task.deletedAt == nil && (!task.isCompleted || finishing[task.id] != nil)
         let row = TaskAgendaRow(task: task, selected: model.selection == task.id,
-                                showSchedule: showSchedule && task.schedule != .none, showBookmark: !showingBookmarks,
-                                previewQuery: showingBookmarks ? query : "",
+                                showSchedule: showSchedule && task.schedule != .none,
+                                showBookmark: destination != .projects,
+                                previewQuery: previewQuery,
+                                previewLines: previewLines,
+                                trailingMeta: trailingMeta,
                                 reschedule: canPlan ? { schedule in
             model.perform { try $0.scheduleTask(id: task.id, schedule: schedule) }
         } : nil, complete: { toggleRow(task) }, open: { selectTask(task.id) })
@@ -770,15 +823,19 @@ struct MainView: View {
                 Button("恢复任务") { model.perform { try $0.restoreTask(id: task.id) } }
             } else {
                 if !task.isCompleted {
-                    Button(task.isBookmarked ? "移出备选" : "加入备选",
-                           systemImage: task.isBookmarked ? "bookmark.slash" : "bookmark") {
+                    Button(task.isBookmarked ? "取消项目标记" : "标为项目",
+                           systemImage: task.isBookmarked ? "flag.slash" : "flag") {
                         model.perform { try $0.setBookmarked(id: task.id, bookmarked: !task.isBookmarked) }
                     }
                     Divider()
                     planningActions(for: task, today: today)
                 }
                 Button(task.isCompleted ? "设为未完成" : "完成任务") { toggleRow(task) }
-                Button("移入回收站", role: .destructive) { model.perform { try $0.moveToTrash(id: task.id) } }
+                Button("移入回收站", role: .destructive) {
+                    if model.selection == task.id && !selectTask(nil) { return }
+                    finishing[task.id] = nil
+                    withAnimation(AppMotion.layout(reduceMotion)) { _ = model.moveToTrash(task) }
+                }
             }
         }
         .accessibilityIdentifier("task-\(task.id.uuidString)")
@@ -805,7 +862,7 @@ struct MainView: View {
     }
 
     private func beginContextCapture() {
-        presentCapture(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
+        presentCapture(schedule: contextCaptureSchedule, bookmarked: destination == .projects)
     }
 
     @ViewBuilder
@@ -891,6 +948,7 @@ struct MainView: View {
         endMacSearch()
         TaskWritingEditor.finishEditing()
         quickEntryFocused = false
+        captureSession.quickWindowOpen = false
         captureSession.begin(schedule: schedule, bookmarked: bookmarked)
         dismissWindow(id: "capture")
         captureSession.mainWindowID = mainWindowID
@@ -927,7 +985,7 @@ struct MainView: View {
 
 private struct QuickEntryBar: View {
     @ObservedObject var captureSession: CaptureDraft
-    let showingBookmarks: Bool
+    let isProjects: Bool
     let contextCaptureSchedule: TaskSchedule
     var focused: FocusState<Bool>.Binding
     let submitCount: Int
@@ -1006,6 +1064,7 @@ private struct QuickEntryBar: View {
             }
 
             HStack(spacing: 12) {
+                let submitsAsProject = hasCaptureDraft ? captureSession.bookmarked : isProjects
                 Button {
                     if hasTitle { save() } else { focused.wrappedValue = true }
                 } label: {
@@ -1017,13 +1076,14 @@ private struct QuickEntryBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("添加任务")
-                .help(hasTitle ? "添加任务 (↩)" : "输入任务标题")
+                .accessibilityLabel(submitsAsProject ? "添加项目" : "添加任务")
+                .help(hasTitle ? (submitsAsProject ? "添加项目 (↩)" : "添加任务 (↩)") : (isProjects ? "输入项目标题" : "输入任务标题"))
 
-                TextField(showingBookmarks ? "添加备选任务" : "添加任务", text: Binding(get: { captureSession.content.title }, set: { title in
+                TextField(isProjects ? "添加项目" : "添加任务", text: Binding(get: { captureSession.content.title }, set: { title in
                     // Refresh an empty draft's implicit date before its first character,
                     // including when the field has kept focus across midnight.
-                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: showingBookmarks)
+                    captureSession.quickWindowOpen = false
+                    captureSession.begin(schedule: contextCaptureSchedule, bookmarked: isProjects)
                     let paste = TaskWritingText.titlePaste(title)
                     if let notes = paste.notes {
                         var content = captureSession.content

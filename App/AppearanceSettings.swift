@@ -194,9 +194,10 @@ private struct AppearancePreview: View {
     var body: some View {
         let accent = theme.accentText(scheme)
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 navigationItem("今天", symbol: "sun.max", selected: true)
                 navigationItem("日历", symbol: "calendar")
+                navigationItem("项目", symbol: "flag")
                 navigationItem("待办", symbol: "list.bullet")
                 Spacer(minLength: 4)
                 Divider().opacity(0.5).padding(.bottom, 4)
@@ -285,7 +286,7 @@ private struct AppearancePreview: View {
             Text(title).font(typeface.navigation(size: 14, weight: selected ? .medium : .regular))
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 9).frame(height: 30)
+        .padding(.horizontal, 9).frame(height: 26)
         .background(selected ? theme.accent.opacity(scheme == .dark ? 0.26 : 0.14) : .clear,
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }

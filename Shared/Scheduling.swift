@@ -64,6 +64,11 @@ public struct Day: Hashable, Comparable, Codable, Sendable, Identifiable {
         self = valid
     }
 
+    public init?(validatingDate date: Date, timeZone: TimeZone) {
+        guard let valid = Self.from(date: date, timeZone: timeZone) else { return nil }
+        self = valid
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         try self.init(container.decode(String.self))
