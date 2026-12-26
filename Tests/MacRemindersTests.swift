@@ -931,6 +931,246 @@ extension MacRemindersTests {
             source.assertWrites(sends: 2, updates: 0, removes: 1)
         }
     }
+
+    func testTrashUndoWindowDefersReminderRemovalAndPreservesOriginalIdentity() async throws {
+        try await withList { store, source, tool in
+            let id = UUID()
+            try store.createTask(id: id, title: "带闹钟的提醒")
+            await tool.setAutoSync(true)
+            var original = try XCTUnwrap(source.items.first)
+            // Simulate phone-side private notes that would be lost if EventKit recreated the item.
+            original = MacReminderCandidate(id: original.id, externalID: original.externalID, scope: original.scope,
+                                            title: original.title, notes: "手机端独立备注", completed: false,
+                                            dueLabel: original.dueLabel, marker: original.marker,
+                                            dueDay: original.dueDay, recurring: false)
+            source.items = [original]
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            var deferredID: UUID? = id
+            tool.deferredTrashTaskID = { deferredID }
+            try store.moveToTrash(id: id)
+
+            // During the undo window, repeated syncs perform zero writes and preserve the original reminder.
+            await tool.refresh()
+            await tool.refresh()
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+            XCTAssertEqual(source.items.first?.notes, "手机端独立备注")
+            XCTAssertNotNil(try exports(in: store)[id])
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            // Undoing within the window restores the task while keeping the exact same reminder intact.
+            try store.restoreTask(id: id)
+            deferredID = nil
+            await tool.refresh()
+            await tool.refresh()
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+            XCTAssertEqual(source.items.first?.notes, "手机端独立备注")
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            // Once trashed past the undo window, the reminder is removed normally.
+            try store.moveToTrash(id: id)
+            await tool.refresh()
+            XCTAssertTrue(source.items.isEmpty)
+            XCTAssertNil(try exports(in: store)[id])
+            source.assertWrites(sends: 1, updates: 0, removes: 1)
+        }
+    }
+
+    func testAppModelTrashUndoExpiryTriggersDeferredReminderRemoval() async throws {
+        try await withList { store, source, tool in
+            let model = AppModel(reminders: tool)
+            model.undoWindow = .milliseconds(80)
+            try model.attach(store: store)
+            let id = UUID()
+            try store.createTask(id: id, title: "过期后同步删除")
+            await tool.setAutoSync(true)
+            let original = try XCTUnwrap(source.items.first)
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            let snapshot = try XCTUnwrap(model.tasks.first { $0.id == id })
+            XCTAssertNotNil(model.moveToTrash(snapshot))
+            await tool.refresh()
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            // Wait for the undo window to expire and its deferred refresh to run.
+            for _ in 0..<20 {
+                if source.items.isEmpty && !tool.busy { break }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTAssertNil(model.undoFeedback)
+            XCTAssertTrue(source.items.isEmpty)
+            XCTAssertNil(try exports(in: store)[id])
+            source.assertWrites(sends: 1, updates: 0, removes: 1)
+        }
+    }
+
+    func testSecondSyncInstanceDefersRemovalDuringSharedTrashGraceAndCleansUpAfterExpiry() async throws {
+        try await withStore { store in
+            let source = ReminderSourceStub()
+            let instanceA = MacReminders(source: source, trashUndoGrace: 8)
+            instanceA.attach(store)
+            await instanceA.refresh()
+            await instanceA.selectList(source.scope.listID)
+            let id = UUID()
+            try store.createTask(id: id, title: "双实例保护任务")
+            await instanceA.setAutoSync(true)
+            var original = try XCTUnwrap(source.items.first)
+            original = MacReminderCandidate(id: original.id, externalID: original.externalID, scope: original.scope,
+                                            title: original.title, notes: "跨进程保留的手机备注", completed: false,
+                                            dueLabel: original.dueLabel, marker: original.marker,
+                                            dueDay: original.dueDay, recurring: false)
+            source.items = [original]
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            // Instance B opens the same shared store without knowing Instance A's local undo state.
+            let peerStore = try TaskStore(directory: store.directory)
+            defer { try? peerStore.close() }
+            let instanceB = MacReminders(source: source, trashUndoGrace: 8)
+            instanceB.attach(peerStore)
+            await instanceB.refresh()
+            XCTAssertTrue(instanceB.autoSync)
+
+            // Instance A trashes the task; Instance B syncs immediately and must defer removal.
+            try store.moveToTrash(id: id)
+            await instanceB.refresh()
+            await instanceB.refresh()
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+            XCTAssertEqual(source.items.first?.notes, "跨进程保留的手机备注")
+            XCTAssertNotNil(try exports(in: store)[id])
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            // Instance A undoes the trash; Instance B keeps the original reminder with zero writes.
+            try store.restoreTask(id: id)
+            await instanceB.refresh()
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+            XCTAssertEqual(source.items.first?.notes, "跨进程保留的手机备注")
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            // With a short grace window, another peer automatically removes the reminder after expiry.
+            let instanceC = MacReminders(source: source, trashUndoGrace: 0.08)
+            instanceC.attach(peerStore)
+            try store.moveToTrash(id: id)
+            await instanceC.refresh()
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+            for _ in 0..<25 {
+                if source.items.isEmpty && !instanceC.busy { break }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTAssertTrue(source.items.isEmpty)
+            XCTAssertNil(try exports(in: store)[id])
+            source.assertWrites(sends: 1, updates: 0, removes: 1)
+        }
+    }
+
+    func testTrashUndoDeadlineStaysInsidePeerGraceToleratesSmallClockSkewAndKeepsEarliestScopeTimer() async throws {
+        try await withStore { store in
+            let source = ReminderSourceStub()
+            source.otherLists = [otherList]
+            let instanceA = MacReminders(source: source, trashUndoGrace: 0.28)
+            let modelA = AppModel(reminders: instanceA)
+            modelA.undoWindow = .milliseconds(80)
+            try modelA.attach(store: store)
+            await instanceA.refresh()
+            await instanceA.selectList(source.scope.listID)
+
+            let id = UUID()
+            try store.createTask(id: id, title: "跨实例截止边界")
+            await instanceA.setAutoSync(true)
+            let original = try XCTUnwrap(source.items.first)
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            let peerStore = try TaskStore(directory: store.directory)
+            defer { try? peerStore.close() }
+            let instanceB = MacReminders(source: source, trashUndoGrace: 0.28)
+            instanceB.attach(peerStore)
+            await instanceB.refresh()
+
+            // Instance A trashes the task; before A's 80ms deadline, B defers removal.
+            let snapshot = try XCTUnwrap(modelA.tasks.first { $0.id == id })
+            let feedback = try XCTUnwrap(modelA.moveToTrash(snapshot))
+            guard case let .trash(deletedAt, deadline) = feedback.action else {
+                return XCTFail("Expected trash undo action")
+            }
+            await instanceB.refresh()
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+            source.assertWrites(sends: 1, updates: 0, removes: 0)
+
+            // Wait past A's 80ms undo deadline while still inside B's 280ms grace margin.
+            try await Task.sleep(for: .milliseconds(120))
+            XCTAssertNil(modelA.undoFeedback)
+            XCTAssertFalse(try store.undoMoveToTrash(id: id, expectedDeletedAt: deletedAt, notAfter: deadline))
+            XCTAssertEqual(source.items.first?.externalID, original.externalID)
+
+            // Once B's grace expires, its scheduled deferred refresh removes the reminder cleanly.
+            for _ in 0..<25 {
+                if source.items.isEmpty && !instanceB.busy { break }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTAssertTrue(source.items.isEmpty)
+            XCTAssertNil(try exports(in: store)[id])
+            source.assertWrites(sends: 1, updates: 0, removes: 1)
+
+            // Small backward clock skew (deletedAt slightly ahead of now) still defers removal,
+            // whereas a far-future corrupt timestamp does not defer indefinitely.
+            let skewID = UUID(), corruptID = UUID()
+            try store.createTask(id: skewID, title: "时钟微调任务")
+            try store.createTask(id: corruptID, title: "异常未来删除时间")
+            await instanceB.refresh()
+            XCTAssertEqual(source.items.count, 2)
+            source.assertWrites(sends: 3, updates: 0, removes: 1)
+
+            let skewGrace = MacReminders(source: source, trashUndoGrace: 0.08)
+            skewGrace.attach(peerStore)
+            try store.moveToTrash(id: skewID)
+            try store.moveToTrash(id: corruptID)
+            let context = try XCTUnwrap(store.container).viewContext
+            try record(skewID, in: store).setValue(Date().addingTimeInterval(0.05), forKey: "deletedAt")
+            try record(corruptID, in: store).setValue(Date().addingTimeInterval(3600), forKey: "deletedAt")
+            try context.save()
+
+            await skewGrace.refresh()
+            // Corrupt far-future task is removed right away; slight clock-skew task is preserved.
+            XCTAssertEqual(source.items.map(\.marker), [AppDestination.task(skewID).url])
+            source.assertWrites(sends: 3, updates: 0, removes: 2)
+            for _ in 0..<25 {
+                if source.items.isEmpty && !skewGrace.busy { break }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTAssertTrue(source.items.isEmpty)
+            source.assertWrites(sends: 3, updates: 0, removes: 3)
+
+            // Multiple scopes keep the earliest deferred trash refresh instead of letting a later scope cancel it.
+            let earlyID = UUID(), lateID = UUID()
+            try store.createTask(id: earlyID, title: "旧清单即将到期")
+            await instanceB.refresh()
+            await instanceB.selectList(otherList.id)
+            await instanceB.setAutoSync(true)
+            try store.createTask(id: lateID, title: "新清单刚删除")
+            await instanceB.refresh()
+            XCTAssertEqual(source.items.count, 2)
+            source.assertWrites(sends: 5, updates: 0, removes: 3)
+
+            let multiScope = MacReminders(source: source, trashUndoGrace: 0.65)
+            multiScope.attach(peerStore)
+            try store.moveToTrash(id: earlyID)
+            try store.moveToTrash(id: lateID)
+            try record(earlyID, in: store).setValue(Date().addingTimeInterval(-0.58), forKey: "deletedAt")
+            try record(lateID, in: store).setValue(Date(), forKey: "deletedAt")
+            try context.save()
+
+            await multiScope.refresh()
+            XCTAssertEqual(source.items.count, 2)
+            // The earlier scope (~70ms remaining) must fire well before the later scope (~650ms remaining).
+            for _ in 0..<18 {
+                if source.items.count == 1 && !multiScope.busy { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertEqual(source.items.map(\.marker), [AppDestination.task(lateID).url])
+            source.assertWrites(sends: 5, updates: 0, removes: 4)
+        }
+    }
 }
 
 @MainActor

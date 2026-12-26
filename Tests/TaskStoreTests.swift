@@ -615,23 +615,27 @@ final class TaskStoreTests: XCTestCase {
             try store.setBookmarked(id: id, bookmarked: true)
             XCTAssertEqual(try store.snapshots().first?.bookmarkedAt, original.bookmarkedAt)
             try store.createTask(id: UUID(), title: "同名短片", body: "河边骑行")
-            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots(), matching: "河边").map(\.id), [id])
-            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots(), matching: "短片").map(\.id), [id])
-            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots(), matching: "其他").isEmpty)
+            XCTAssertEqual(try ProjectList.search(in: store.snapshots(), matching: "河边").open.map(\.id), [id])
+            XCTAssertEqual(try ProjectList.search(in: store.snapshots(), matching: "短片").open.map(\.id), [id])
+            XCTAssertTrue(try ProjectList.search(in: store.snapshots(), matching: "其他").isEmpty)
 
             try store.setCompleted(id: id, completed: true)
-            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots()).isEmpty)
-            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots(), including: [id]).count, 1)
+            XCTAssertTrue(try ProjectList.open(in: store.snapshots()).isEmpty)
+            XCTAssertEqual(try ProjectList.open(in: store.snapshots(), including: [id]).count, 1)
+            let completedSearch = try ProjectList.search(in: store.snapshots(), matching: "河边")
+            XCTAssertTrue(completedSearch.open.isEmpty)
+            XCTAssertEqual(completedSearch.completed.map(\.id), [id])
             try store.setCompleted(id: id, completed: false)
             try store.moveToTrash(id: id)
-            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots()).isEmpty)
+            XCTAssertTrue(try ProjectList.open(in: store.snapshots()).isEmpty)
+            XCTAssertTrue(try ProjectList.search(in: store.snapshots(), matching: "河边").isEmpty)
             XCTAssertThrowsError(try store.setBookmarked(id: id, bookmarked: false))
             try store.restoreTask(id: id)
-            XCTAssertEqual(try TodoFilter.bookmarked.tasks(in: store.snapshots()).map(\.id), [id])
+            XCTAssertEqual(try ProjectList.open(in: store.snapshots()).map(\.id), [id])
             let archive = try TaskArchive.decode(store.archive().encoded())
             try withStore { restored in
                 try restored.restoreIntoEmptyLocalStore(archive)
-                let task = try XCTUnwrap(TodoFilter.bookmarked.tasks(in: restored.snapshots()).first)
+                let task = try XCTUnwrap(ProjectList.open(in: restored.snapshots()).first)
                 XCTAssertEqual(task.id, id)
                 XCTAssertEqual(task.schedule, plan)
                 XCTAssertEqual(task.currentNote?.formatting, format)
@@ -640,12 +644,232 @@ final class TaskStoreTests: XCTestCase {
                                try XCTUnwrap(original.bookmarkedAt).timeIntervalSince1970, accuracy: 0.001)
             }
             try store.setBookmarked(id: id, bookmarked: false)
-            XCTAssertTrue(try TodoFilter.bookmarked.tasks(in: store.snapshots()).isEmpty)
+            XCTAssertTrue(try ProjectList.open(in: store.snapshots()).isEmpty)
             let task = try XCTUnwrap(store.snapshots().first { $0.id == id })
             XCTAssertEqual(task.revisions, original.revisions)
             XCTAssertEqual(task.schedule, plan)
             XCTAssertEqual(task.title, original.title)
         }
+    }
+
+    @MainActor
+    func testAppModelUndoLifecycleCoversReopenTimestampTrashOverrideExternalChangeExpiryAndStoreSwitch() async throws {
+        let dir1 = FileManager.default.temporaryDirectory.appendingPathComponent("LetsDoUndo1-\(UUID().uuidString)")
+        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("LetsDoUndo2-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir1, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir2, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: dir1)
+            try? FileManager.default.removeItem(at: dir2)
+        }
+
+        let store1 = try TaskStore(directory: dir1)
+        let store2 = try TaskStore(directory: dir2)
+        defer {
+            try? store1.close()
+            try? store2.close()
+        }
+
+        // Seed an older completed task (last week) and a newer completed task (yesterday) via archive
+        // to verify undoing a reopen restores the exact historical completedAt and list ordering.
+        let oldID = UUID(), recentDoneID = UUID(), otherID = UUID()
+        let oldCompletedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let recentCompletedAt = Date(timeIntervalSince1970: 1_700_500_000)
+        let plan = TaskSchedule.singleDay(try Day("2026-12-26"))
+        let seedArchive = TaskArchive(formatVersion: 1, modelVersion: StoreSession.modelVersion, exportedAt: Date(), tasks: [
+            TaskSnapshot(id: oldID, title: "上周完成的项目", createdAt: oldCompletedAt, updatedAt: oldCompletedAt,
+                         completedAt: oldCompletedAt, deletedAt: nil, schedule: plan,
+                         currentRevisionID: nil, revisions: [], bookmarkedAt: oldCompletedAt),
+            TaskSnapshot(id: recentDoneID, title: "昨天完成的任务", createdAt: recentCompletedAt, updatedAt: recentCompletedAt,
+                         completedAt: recentCompletedAt, deletedAt: nil, schedule: .none,
+                         currentRevisionID: nil, revisions: []),
+            TaskSnapshot(id: otherID, title: "待处理的任务", createdAt: recentCompletedAt, updatedAt: recentCompletedAt,
+                         completedAt: nil, deletedAt: nil, schedule: .none,
+                         currentRevisionID: nil, revisions: [])
+        ])
+        try store1.restoreIntoEmptyLocalStore(seedArchive)
+
+        let model = AppModel()
+        model.undoWindow = .seconds(30)
+        try model.attach(store: store1)
+
+        // 1. Reopen last week's completed task, then undo: original completedAt and ordering must be preserved.
+        let oldSnapshot = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        let reopenFeedback = try XCTUnwrap(model.toggleCompletion(oldSnapshot))
+        XCTAssertEqual(reopenFeedback.description, "撤销设为未完成：上周完成的项目")
+        XCTAssertFalse(try XCTUnwrap(model.tasks.first { $0.id == oldID }).isCompleted)
+        model.undoLastAction()
+        XCTAssertNil(model.undoFeedback)
+        let restoredDone = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        XCTAssertEqual(try XCTUnwrap(restoredDone.completedAt).timeIntervalSince1970,
+                       oldCompletedAt.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(ProjectList.completed(in: model.tasks).map(\.id), [recentDoneID, oldID])
+
+        // 2. Complete task B then trash task A: trashing overrides the previous completion undo.
+        let taskB = try XCTUnwrap(model.tasks.first { $0.id == otherID })
+        XCTAssertNotNil(model.toggleCompletion(taskB))
+        let taskA = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        let trashA = try XCTUnwrap(model.moveToTrash(taskA))
+        XCTAssertEqual(trashA.description, "撤销删除：上周完成的项目")
+        XCTAssertEqual(model.undoFeedback?.id, trashA.id)
+
+        model.undoLastAction()
+        XCTAssertNil(model.undoFeedback)
+        let afterUndoA = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        XCTAssertNil(afterUndoA.deletedAt)
+        XCTAssertTrue(afterUndoA.isCompleted)
+        XCTAssertTrue(afterUndoA.isBookmarked)
+        XCTAssertEqual(afterUndoA.schedule, plan)
+        // Task B remains completed because its completion undo was superseded by trashing A.
+        XCTAssertTrue(try XCTUnwrap(model.tasks.first { $0.id == otherID }).isCompleted)
+
+        // 3. Manual restore invalidates the toolbar undo feedback immediately on reload.
+        let currentA = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        XCTAssertNotNil(model.moveToTrash(currentA))
+        XCTAssertNotNil(model.undoFeedback)
+        try store1.restoreTask(id: oldID)
+        XCTAssertNil(model.undoFeedback)
+
+        // 4. External restore + re-trash with a newer deletedAt must not be undone by the stale feedback.
+        let activeA = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        XCTAssertNotNil(model.moveToTrash(activeA))
+        let firstDeletedAt = try XCTUnwrap(model.tasks.first { $0.id == oldID }?.deletedAt)
+        let peerStore = try TaskStore(directory: dir1)
+        defer { try? peerStore.close() }
+        try peerStore.restoreTask(id: oldID)
+        try await Task.sleep(for: .milliseconds(20))
+        let newerDeletedAt = try peerStore.moveToTrash(id: oldID)
+        XCTAssertGreaterThan(newerDeletedAt.timeIntervalSince(firstDeletedAt), 0.005)
+        // Call undo before the remote-change notification clears the stale feedback.
+        model.undoLastAction()
+        let peerCheck = try XCTUnwrap(try peerStore.snapshots().first { $0.id == oldID })
+        XCTAssertNotNil(peerCheck.deletedAt)
+        XCTAssertEqual(try XCTUnwrap(peerCheck.deletedAt).timeIntervalSince1970,
+                       newerDeletedAt.timeIntervalSince1970, accuracy: 0.001)
+        try peerStore.restoreTask(id: oldID)
+        model.reload()
+
+        // 5. Stale UI snapshot completing a task already completed by another process does not create a false undo.
+        try peerStore.setCompleted(id: otherID, completed: false)
+        model.reload()
+        let staleOpen = try XCTUnwrap(model.tasks.first { $0.id == otherID })
+        XCTAssertFalse(staleOpen.isCompleted)
+        try peerStore.setCompleted(id: otherID, completed: true)
+        let peerCompletedAt = try XCTUnwrap(try peerStore.snapshots().first { $0.id == otherID }?.completedAt)
+        XCTAssertNil(model.toggleCompletion(staleOpen))
+        XCTAssertNil(model.undoFeedback)
+        XCTAssertEqual(try XCTUnwrap(try peerStore.snapshots().first { $0.id == otherID }?.completedAt).timeIntervalSince1970,
+                       peerCompletedAt.timeIntervalSince1970, accuracy: 0.001)
+
+        // 6. Reopening a task then having another process complete and reopen it invalidates the stale reopen undo.
+        model.reload()
+        let doneForReopen = try XCTUnwrap(model.tasks.first { $0.id == otherID })
+        XCTAssertNotNil(model.toggleCompletion(doneForReopen))
+        try await Task.sleep(for: .milliseconds(20))
+        try peerStore.setCompleted(id: otherID, completed: true)
+        try await Task.sleep(for: .milliseconds(20))
+        try peerStore.setCompleted(id: otherID, completed: false)
+        // Call undo before remote-change notification clears the feedback; updatedAt mismatch must reject it.
+        model.undoLastAction()
+        XCTAssertFalse(try XCTUnwrap(try peerStore.snapshots().first { $0.id == otherID }).isCompleted)
+        model.reload()
+
+        // 7. Timeout expires the undo window automatically.
+        model.undoWindow = .milliseconds(80)
+        let activeForExpiry = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        XCTAssertNotNil(model.moveToTrash(activeForExpiry))
+        XCTAssertNotNil(model.undoFeedback)
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertNil(model.undoFeedback)
+
+        // 8. Switching stores clears any active undo feedback from the previous store.
+        model.undoWindow = .seconds(30)
+        try store1.restoreTask(id: oldID)
+        let activeForSwitch = try XCTUnwrap(model.tasks.first { $0.id == oldID })
+        XCTAssertNotNil(model.moveToTrash(activeForSwitch))
+        XCTAssertNotNil(model.undoFeedback)
+        try model.attach(store: store2)
+        XCTAssertNil(model.undoFeedback)
+    }
+
+    @MainActor
+    func testCompletionUndoSurvivesSubsequentEditsAndTrashUndoEnforcesDeadline() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LetsDoUndoEdit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TaskStore(directory: dir)
+        defer { try? store.close() }
+
+        let id = UUID()
+        let day = try Day("2026-12-28")
+        try store.createTask(id: id, title: "原标题", body: "原备注")
+
+        let model = AppModel()
+        model.undoWindow = .seconds(30)
+        try model.attach(store: store)
+
+        // 1. Editing in TaskEditSession and committing before completion records the new title
+        // and leaves no pending session changes to disturb undo on close.
+        let initial = try XCTUnwrap(model.tasks.first { $0.id == id })
+        let session = TaskEditSession(task: initial, store: store)
+        session.edit(TaskWriting(title: "新标题", body: "补充备注"), in: initial)
+        XCTAssertTrue(session.changed)
+        try session.commit(title: session.titleChange)
+        XCTAssertFalse(session.changed)
+        let refreshed = try XCTUnwrap(model.tasks.first { $0.id == id })
+        let completeUndo = try XCTUnwrap(model.toggleCompletion(refreshed))
+        XCTAssertEqual(completeUndo.title, "新标题")
+
+        // 2. Subsequent note/schedule updates after completion do not cancel completion undo,
+        // and undoing restores completedAt = nil while keeping the later edits.
+        try await Task.sleep(for: .milliseconds(20))
+        try store.scheduleTask(id: id, schedule: .singleDay(day))
+        try store.saveNoteRevision(taskID: id, id: UUID(), body: "完成后补充的说明",
+                                   parentIDs: refreshed.currentNote.map { [$0.id] } ?? [])
+        XCTAssertEqual(model.undoFeedback?.id, completeUndo.id)
+        model.undoLastAction()
+        XCTAssertNil(model.undoFeedback)
+        let afterUndo = try XCTUnwrap(model.tasks.first { $0.id == id })
+        XCTAssertFalse(afterUndo.isCompleted)
+        XCTAssertEqual(afterUndo.title, "新标题")
+        XCTAssertEqual(afterUndo.schedule, .singleDay(day))
+        XCTAssertEqual(afterUndo.currentNote?.body, "完成后补充的说明")
+
+        // 3. Reopening a completed task after committing a TaskEditSession edit preserves undo
+        // because no pending edit remains when the detail closes.
+        try store.setCompleted(id: id, completed: true)
+        let completedSnapshot = try XCTUnwrap(model.tasks.first { $0.id == id })
+        let originalCompletedAt = try XCTUnwrap(completedSnapshot.completedAt)
+        let reopenSession = TaskEditSession(task: completedSnapshot, store: store)
+        reopenSession.edit(TaskWriting(title: "重开前改名", body: "重开前补注"), in: completedSnapshot)
+        try reopenSession.commit(title: reopenSession.titleChange)
+        XCTAssertFalse(reopenSession.changed)
+        let reopenRefreshed = try XCTUnwrap(model.tasks.first { $0.id == id })
+        let reopenUndo = try XCTUnwrap(model.toggleCompletion(reopenRefreshed))
+        XCTAssertEqual(reopenUndo.title, "重开前改名")
+        model.undoLastAction()
+        let restoredCompleted = try XCTUnwrap(model.tasks.first { $0.id == id })
+        XCTAssertEqual(try XCTUnwrap(restoredCompleted.completedAt).timeIntervalSince1970,
+                       originalCompletedAt.timeIntervalSince1970, accuracy: 0.001)
+
+        // 4. Trash undo enforces the absolute deadline both in canUndo and inside TaskStore's write lock.
+        let trashed = try XCTUnwrap(model.moveToTrash(restoredCompleted))
+        guard case let .trash(deletedAt, deadline) = trashed.action else {
+            return XCTFail("Expected trash undo action")
+        }
+        XCTAssertTrue(trashed.canUndo(in: model.tasks, storePath: model.storePath, now: deletedAt))
+        XCTAssertFalse(trashed.canUndo(in: model.tasks, storePath: model.storePath,
+                                       now: deadline.addingTimeInterval(0.01)))
+        XCTAssertFalse(try store.undoMoveToTrash(id: id, expectedDeletedAt: deletedAt,
+                                                 notAfter: Date().addingTimeInterval(-0.01)))
+        XCTAssertNotNil(try store.snapshots().first { $0.id == id }?.deletedAt)
+        try store.restoreTask(id: id)
+
+        // 5. An already-elapsed undo window produces no stale toolbar feedback.
+        model.undoWindow = .zero
+        let restored = try XCTUnwrap(model.tasks.first { $0.id == id })
+        XCTAssertNil(model.moveToTrash(restored))
+        XCTAssertNil(model.undoFeedback)
     }
 
     @MainActor
