@@ -2,16 +2,28 @@
 import hashlib
 import plistlib
 from pathlib import Path
+import subprocess
 
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def source_state(root):
+    # A source archive may be unpacked inside an unrelated Git checkout.
+    if not (root / ".git").exists():
+        return None, False
+    head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root,
+                          capture_output=True, text=True, check=True)
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=root,
+                            capture_output=True, text=True, check=True)
+    return head.stdout.strip(), not status.stdout.strip()
+
+
 def source_hashes(root):
     # Never walk derived data or user configuration. The hidden version pointer
     # is part of the Core Data model, just as much as each model's contents.
-    paths = [root / "LICENSE", root / "CHANGELOG.md"]
+    paths = [root / "LICENSE", root / "LICENSE-MIT", root / "CHANGELOG.md"]
     for folder in ("App", "Config", "MacUpdater", "Shared", "Tests", "Todo.xcodeproj",
                    "Widgets", "scripts", ".github/workflows"):
         for path in (root / folder).rglob("*"):

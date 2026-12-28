@@ -1,14 +1,18 @@
 """Fast, offline checks for candidate metadata and the two download pages."""
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from build_inputs import current_model, source_hashes
+from build_inputs import current_model, source_hashes, source_state
 import mac_update_feed as feed
 import release
+from license_files import LICENSE_NAMES, source_notice, verify_archive_notices, write_notices
+from sparkle import VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +83,53 @@ class ReleaseTests(unittest.TestCase):
         self.assertLess(text.index("手写体"), text.index("Handwriting"))
         self.assertIn("导出备份", text)
         self.assertIn("完整发行说明", text)
+
+    def test_license_migration_preserves_exact_texts_and_source_reference(self):
+        sources = source_hashes(ROOT)
+        self.assertEqual(sources["LICENSE"], "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0")
+        self.assertEqual(sources["LICENSE-MIT"], "d912a6c1e5f7c390d65abea290fc9403b0c9bbf9046083f693962c4b10035522")
+        commit = "f" * 40
+        notice = source_notice(commit, True)
+        self.assertIn(f"/archive/{commit}.tar.gz", notice)
+        self.assertIn(f"Sparkle/tree/{VERSION}", notice)
+        self.assertIn("AGPL-3.0-only", notice)
+        self.assertNotIn("Local test build", notice)
+        dirty = source_notice(commit, False)
+        self.assertIn("Do not distribute", dirty)
+        self.assertIn(f"Base commit: {commit}", dirty)
+        self.assertNotIn("Corresponding source:", dirty)
+        with self.assertRaises(ValueError):
+            source_notice("main", True)
+
+    def test_source_archive_has_no_release_identity_or_parent_commit(self):
+        with TemporaryDirectory() as directory, patch("build_inputs.subprocess.run") as git:
+            root = Path(directory)
+            self.assertEqual(source_state(root), (None, False))
+            git.assert_not_called()
+            write_notices(ROOT, root, *source_state(root))
+            notice = (root / "SOURCE.txt").read_text()
+            self.assertIn("Do not distribute", notice)
+            self.assertIn("AGPL-3.0-only", notice)
+            self.assertNotIn("lets-do/archive/", notice)
+            self.assertNotIn("Source commit:", notice)
+            with self.assertRaises(ValueError):
+                source_notice(None, True)
+
+    def test_package_license_notices_are_required_at_both_zip_locations(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = root / "Resources"
+            resources.mkdir()
+            archive = root / "app.zip"
+            write_notices(ROOT, resources, "a" * 40, True)
+            with ZipFile(archive, "w") as zipped:
+                for name in LICENSE_NAMES:
+                    zipped.write(resources / name, name)
+                    zipped.write(resources / name, f"App.app/Contents/Resources/{name}")
+            verify_archive_notices(archive, resources, "App.app")
+            (resources / "SOURCE.txt").write_text("changed")
+            with self.assertRaises(ValueError):
+                verify_archive_notices(archive, resources, "App.app")
 
     def test_unchanged_upstream_fonts_and_licenses_are_build_inputs(self):
         sources = source_hashes(ROOT)
