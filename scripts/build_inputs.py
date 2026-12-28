@@ -11,7 +11,7 @@ def sha256(path):
 def source_hashes(root):
     # Never walk derived data or user configuration. The hidden version pointer
     # is part of the Core Data model, just as much as each model's contents.
-    paths = [root / "LICENSE", root / "CHANGELOG.md"]
+    paths = [root / "LICENSE", root / "LICENSE-MIT", root / "CHANGELOG.md"]
     for folder in ("App", "Config", "MacUpdater", "Shared", "Tests", "Todo.xcodeproj",
                    "Widgets", "scripts", ".github/workflows"):
         for path in (root / folder).rglob("*"):

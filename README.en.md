@@ -8,7 +8,7 @@
     <a href="docs/USAGE.md">User guide (中文)</a> ·
     <a href="CHANGELOG.md">What’s new (中文)</a>
   </p>
-  <p><sub>macOS 14 or later · Apple silicon and Intel · Chinese interface · MIT license</sub></p>
+  <p><sub>macOS 14 or later · Apple silicon and Intel · Chinese interface · AGPL-3.0 license</sub></p>
 </div>
 
 <picture>
@@ -43,3 +43,7 @@ Update checks are on by default. When a new version is available, click the upda
 **Before upgrading from 0.4.x**, save open drafts and [export a JSON backup](docs/USAGE.md#备份与恢复) first. Version 0.5 upgrades your library when it opens. Older versions can’t reopen it.
 
 [Update notes](docs/USAGE.md#更新与反馈) · [Report an issue](https://github.com/JS-banana/lets-do/issues) · [Development guide (中文)](docs/DEVELOPMENT.md) · [Code license](LICENSE) · [Font licenses](docs/DEVELOPMENT.md#内置字体)
+
+## License
+
+New versions from this license transition use [AGPL-3.0-only](LICENSE). Previously MIT-licensed versions remain available under their original terms; the [original MIT copyright and license notice](LICENSE-MIT) is preserved. Bundled fonts and Sparkle retain their own licenses. See the [code and third-party license notes](docs/DEVELOPMENT.md#代码与第三方许可).

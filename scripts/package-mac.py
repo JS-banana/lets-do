@@ -15,6 +15,7 @@ import zipfile
 
 from build_inputs import current_model, sha256, source_hashes
 from sparkle import distribution
+from license_files import LICENSE_NAMES, write_notices, verify_archive_notices
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,7 +124,9 @@ def embed_updater(app, public_key):
     framework.parent.mkdir()
     run("copy-sparkle", ["ditto", str(sdk / "Sparkle.framework"), str(framework)])
     (contents / "Resources").mkdir()
-    shutil.copy2(sdk / "LICENSE", contents / "Resources/Sparkle-LICENSE")
+    sparkle_notice = contents / "Resources/Sparkle-LICENSE"
+    shutil.copy2(sdk / "LICENSE", sparkle_notice)
+    require(sha256(sparkle_notice) == sha256(sdk / "LICENSE"), "Sparkle license notice changed.")
     shutil.copy2(ROOT / "MacUpdater/Info.plist", contents / "Info.plist")
     run("build-updater", ["xcrun", "clang", "-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=14.0",
                           "-fobjc-arc", "-O2", "-F", str(sdk), "-framework", "Sparkle", "-framework", "AppKit",
@@ -169,6 +172,10 @@ try:
     require(re.search(r"(?m)^\s*#if MAC_DISTRIBUTION\s*$",
                       (ROOT / "Shared" / "StoreSession.swift").read_text()),
             "The distribution storage macro changed; review packaging compilation conditions first.")
+    commit_result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
+    commit = commit_result.stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
+    clean = dirty.returncode == 0 and not dirty.stdout.strip()
     run("xcode", ["xcodebuild", "-version"])
     run("mac-distribution-build", [
         "xcodebuild", "-project", "Todo.xcodeproj", "-jobs", "4",
@@ -238,6 +245,8 @@ try:
     run("ad-hoc-widget", ["codesign", "--force", "--sign", "-", "--timestamp=none", "--options", "runtime",
                           "--entitlements", str(ROOT / "Config" / "Widget-Distribution.entitlements"), str(widget)])
     updater = embed_updater(app, public_key)
+    resources = app / "Contents/Resources"
+    write_notices(ROOT, resources, commit, clean)
     run("ad-hoc-app", ["codesign", "--force", "--sign", "-", "--timestamp=none", "--options", "runtime",
                        "--entitlements", str(ROOT / "Config" / "Mac-Reminders.entitlements"), str(app)])
     run("verify-app-deep", ["codesign", "--verify", "--all-architectures", "--deep", "--strict", "--verbose=2", str(app)])
@@ -270,8 +279,8 @@ try:
     staged_app = staging / app.name
     run("stage-app", ["ditto", str(app), str(staged_app)])
     (staging / "Applications").symlink_to("/Applications", target_is_directory=True)
-    require((ROOT / "LICENSE").is_file(), "The release LICENSE is missing.")
-    shutil.copy2(ROOT / "LICENSE", staging / "LICENSE")
+    for name in LICENSE_NAMES:
+        shutil.copy2(resources / name, staging / name)
     run("verify-staged-app", ["codesign", "--verify", "--all-architectures", "--deep", "--strict", "--verbose=2", str(staged_app)])
     output.parent.mkdir(parents=True, exist_ok=True)
     run("create-dmg", ["hdiutil", "create", "-fs", "HFS+", "-format", "UDZO", "-volname", "Let's Do",
@@ -279,20 +288,19 @@ try:
     run("verify-dmg", ["hdiutil", "verify", str(output)])
     run("create-zip", ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(staged_app), str(archive)])
     with zipfile.ZipFile(archive, "a") as zipped:
-        zipped.write(ROOT / "LICENSE", "LICENSE")
+        for name in LICENSE_NAMES:
+            zipped.write(staging / name, name)
+    verify_archive_notices(archive, resources, app.name)
     report["artifact"] = {
         "path": str(output), "sha256": sha256(output), "bytes": output.stat().st_size,
         "format": "UDZO", "filesystem": "HFS+", "readOnlyVolume": True,
-        "contents": ["Let's Do.app", "Applications -> /Applications", "LICENSE"],
+        "contents": ["Let's Do.app", "Applications -> /Applications", *LICENSE_NAMES],
         "appBundleIdentifier": info["CFBundleIdentifier"],
         "version": info["CFBundleShortVersionString"], "build": info["CFBundleVersion"],
     }
-    commit_result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-    commit = commit_result.stdout.strip() if commit_result.returncode == 0 else None
-    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
     manifest = {
         "schemaVersion": 1, "model": model_name, "version": version, "build": info["CFBundleVersion"], "sourceCommit": commit,
-        "sourceIsClean": dirty.returncode == 0 and not dirty.stdout.strip(), "sourceSHA256": source_before,
+        "sourceIsClean": clean, "sourceSHA256": source_before,
         "configuration": "MacDistribution", "architectures": report["architectureSlices"],
         "signatureType": "ad-hoc", "notarized": False, "cloudEnabled": False, "widgetIncluded": True,
         "sparklePublicEDKey": public_key,
@@ -304,6 +312,11 @@ try:
         "artifacts": [{"name": path.name, "sha256": sha256(path), "bytes": path.stat().st_size} for path in (output, archive)],
     }
     require(source_before == source_hashes(ROOT), "Sources changed during packaging.")
+    final_commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
+    require(commit == final_commit.stdout.strip(), "Source commit changed during packaging.")
+    final_dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
+    require(not clean or (final_dirty.returncode == 0 and not final_dirty.stdout.strip()),
+            "A clean source tree became dirty during packaging.")
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     sums_path.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in (output, archive, manifest_path)))
     report["status"] = "passed"

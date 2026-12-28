@@ -8,7 +8,7 @@
     <a href="docs/USAGE.md">使用指南</a> ·
     <a href="CHANGELOG.md">更新记录</a>
   </p>
-  <p><sub>macOS 14 及以上 · Apple 芯片与 Intel · 原生中文界面 · MIT 开源</sub></p>
+  <p><sub>macOS 14 及以上 · Apple 芯片与 Intel · 原生中文界面 · AGPL-3.0 开源</sub></p>
 </div>
 
 <picture>
@@ -43,3 +43,7 @@ Let’s Do 运行时，在任意应用按 `⌃⌥N`。第一行写标题，回�
 **从 0.4.x 升级时**，建议先保存草稿并[导出 JSON 备份](docs/USAGE.md#备份与恢复)。0.5 首次启动会升级原任务库，升级后旧版无法再打开该库。
 
 [应用内更新](docs/USAGE.md#更新与反馈) · [反馈问题](https://github.com/JS-banana/lets-do/issues) · [参与开发](docs/DEVELOPMENT.md) · [代码许可](LICENSE) · [字体许可](docs/DEVELOPMENT.md#内置字体)
+
+## 许可证
+
+本项目自本次许可迁移起的新版本采用 [AGPL-3.0-only](LICENSE)。此前以 MIT 许可发布的版本仍按其原许可使用；[原 MIT 版权与许可声明](LICENSE-MIT)保留。第三方字体和 Sparkle 按各自许可分发。详见[代码与第三方许可](docs/DEVELOPMENT.md#代码与第三方许可)。

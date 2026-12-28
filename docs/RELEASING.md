@@ -39,7 +39,7 @@ Release preview 自动生成待验收的草稿，公开发行由维护者在验�
 - `release-manifest.json`
 - `SHA256SUMS`
 
-DMG 与 ZIP 携带同一份应用及 MIT LICENSE。manifest 记录源码提交、版本、构建号、源码散列、归档散列和包校验结果；它的运行验收字段明确只代表构建与打包检查。
+DMG 与 ZIP 携带同一份应用、AGPL 主许可证 `LICENSE`、历史 MIT 声明 `LICENSE-MIT` 和 `SOURCE.txt`；三份文件也保存在应用内部，供复制到 Applications 后查看。SOURCE.txt 标明精确源码提交和构建说明，以及固定版 Sparkle 源码；字体及 Sparkle 授权保留原样。发布前须确认对应源码和构建脚本仍可免费下载，不以 main 当前代码代替实际发行的源码。旧 MIT 发行包及标签不改动。manifest 记录源码提交、版本、构建号、源码散列、归档散列和包校验结果；它的运行验收字段明确只代表构建与打包检查。
 
 同标签已有完整草稿时，`prepare` 校验并返回草稿里原有资产的 manifest SHA256。发行版已公开时直接返回链接。上传失败时仅尝试删除本次新建、尚未完成的草稿。若验收发现问题，修复后用新版本生成候选。
 

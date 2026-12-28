@@ -62,6 +62,15 @@ PR 用 squash 合入，沿用 PR 标题作为合入提交的标题，正文可�
 | `Shared/TaskIntents.swift`、`Widgets/` | Widget 完成动作、WidgetKit 扩展入口 |
 | `Tests/`、`Config/`、`scripts/` | 工程检查用例、构建配置与权限、构建和发布脚本 |
 
+## 代码与第三方许可
+
+本项目自 AGPL 迁移提交起的项目代码采用 GNU Affero General Public License v3.0 only（SPDX: `AGPL-3.0-only`）。此前已按 MIT 发布的版本保留原许可，旧标签与发行包不改动。[LICENSE-MIT](../LICENSE-MIT) 是保留的旧代码版权及许可声明，不是对迁移后新增代码的 MIT 双重授权。主许可证见 [LICENSE](../LICENSE)。
+
+- 小赖和 Excalifont 字体仍为 SIL OFL 1.1，原文件和许可不得改为 AGPL，见下节。
+- 更新助手动态链接 [Sparkle](https://github.com/sparkle-project/Sparkle)，由 [scripts/sparkle.py](../scripts/sparkle.py) 固定版本和下载散列；Sparkle 的 MIT 及内含第三方许可原样保留在助手的 `Contents/Resources/Sparkle-LICENSE`。其源码对应固定版本标签，不修改上游源文件。
+- macOS 系统框架沿用系统自身条款。项目许可证不更改第三方权利。
+- 分发包内含主许可证、历史 MIT 声明及 `SOURCE.txt`，注明项目版权与精确源码提交、构建说明和 Sparkle 源码链接。发布只使用干净源码，保证同一位置可免费获取对应源码及构建脚本。未提交的本地测试包不是正式发行。
+
 ## 内置字体
 
 主应用从 [App/Fonts](../App/Fonts) 加载两份原始字体文件。Excalifont 排在前面，小赖用于中文，其余缺字由系统补齐。使用 Core Text 文件描述符限定来源，不依赖字体册，也不给系统或小组件安装字体。只在绘制时应用字体、字号与粗体描边。
