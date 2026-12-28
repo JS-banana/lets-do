@@ -105,4 +105,4 @@ SPARKLE_PUBLIC_ED_KEY="<公钥的 Base64 值>" python3 scripts/package-mac.py
 
 打包不会安装或运行应用。Xcode 可能登记临时构建产物，脚本会精确注销本次主应用和 Widget 的构建路径；清理失败使打包失败，不做全局系统登记重置。原始日志与发布诊断按开发说明留存。[留证与日志](DEVELOPMENT.md#留证与日志)
 
-本机包用于开发验证。正式候选由已校验标签的干净提交构建。
+本机包用于开发验证。直接解压 GitHub 源码归档也可以打包。没有 `.git` 时，清单中的 `sourceCommit` 为 `null`，`sourceIsClean` 为 `false`。有未提交改动时只记录基线提交。这两类包的 `SOURCE.txt` 均标明仅供本地测试，不提供精确源码链接。正式候选仍须从已校验标签的干净提交构建。

@@ -243,6 +243,19 @@ class RewrittenReleaseTest(unittest.TestCase):
             release.prepare(self.version, self.commit, self.original)
         lookup.assert_not_called()
 
+    def test_local_packages_cannot_be_prepared_for_release(self):
+        for name, commit in (("archive", None), ("dirty", self.commit)):
+            with self.subTest(name=name):
+                incoming = self.directory / name
+                self.write_assets(incoming, commit)
+                path = incoming / "release-manifest.json"
+                manifest = json.loads(path.read_text())
+                manifest["sourceIsClean"] = False
+                path.write_text(json.dumps(manifest))
+                with patch.object(release, "release_info") as lookup, self.assertRaisesRegex(RuntimeError, "validated source"):
+                    release.prepare(self.version, self.commit, incoming)
+                lookup.assert_not_called()
+
     def test_existing_draft_reports_the_manifest_source_and_links_the_rewritten_commit(self):
         incoming = self.directory / "incoming"
         self.write_assets(incoming, self.commit)

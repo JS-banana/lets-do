@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from build_inputs import current_model, source_hashes
+from build_inputs import current_model, source_hashes, source_state
 import mac_update_feed as feed
 import release
 from license_files import LICENSE_NAMES, source_notice, verify_archive_notices, write_notices
@@ -94,9 +94,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn(f"Sparkle/tree/{VERSION}", notice)
         self.assertIn("AGPL-3.0-only", notice)
         self.assertNotIn("Local test build", notice)
-        self.assertIn("Do not distribute", source_notice(commit, False))
+        dirty = source_notice(commit, False)
+        self.assertIn("Do not distribute", dirty)
+        self.assertIn(f"Base commit: {commit}", dirty)
+        self.assertNotIn("Corresponding source:", dirty)
         with self.assertRaises(ValueError):
             source_notice("main", True)
+
+    def test_source_archive_has_no_release_identity_or_parent_commit(self):
+        with TemporaryDirectory() as directory, patch("build_inputs.subprocess.run") as git:
+            root = Path(directory)
+            self.assertEqual(source_state(root), (None, False))
+            git.assert_not_called()
+            write_notices(ROOT, root, *source_state(root))
+            notice = (root / "SOURCE.txt").read_text()
+            self.assertIn("Do not distribute", notice)
+            self.assertIn("AGPL-3.0-only", notice)
+            self.assertNotIn("lets-do/archive/", notice)
+            self.assertNotIn("Source commit:", notice)
+            with self.assertRaises(ValueError):
+                source_notice(None, True)
 
     def test_package_license_notices_are_required_at_both_zip_locations(self):
         with TemporaryDirectory() as directory:

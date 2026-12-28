@@ -13,7 +13,7 @@ import subprocess
 import sys
 import zipfile
 
-from build_inputs import current_model, sha256, source_hashes
+from build_inputs import current_model, sha256, source_hashes, source_state
 from sparkle import distribution
 from license_files import LICENSE_NAMES, write_notices, verify_archive_notices
 
@@ -172,10 +172,7 @@ try:
     require(re.search(r"(?m)^\s*#if MAC_DISTRIBUTION\s*$",
                       (ROOT / "Shared" / "StoreSession.swift").read_text()),
             "The distribution storage macro changed; review packaging compilation conditions first.")
-    commit_result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
-    commit = commit_result.stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
-    clean = dirty.returncode == 0 and not dirty.stdout.strip()
+    commit, clean = source_state(ROOT)
     run("xcode", ["xcodebuild", "-version"])
     run("mac-distribution-build", [
         "xcodebuild", "-project", "Todo.xcodeproj", "-jobs", "4",
@@ -312,11 +309,9 @@ try:
         "artifacts": [{"name": path.name, "sha256": sha256(path), "bytes": path.stat().st_size} for path in (output, archive)],
     }
     require(source_before == source_hashes(ROOT), "Sources changed during packaging.")
-    final_commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
-    require(commit == final_commit.stdout.strip(), "Source commit changed during packaging.")
-    final_dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
-    require(not clean or (final_dirty.returncode == 0 and not final_dirty.stdout.strip()),
-            "A clean source tree became dirty during packaging.")
+    final_commit, final_clean = source_state(ROOT)
+    require(commit == final_commit, "Source commit changed during packaging.")
+    require(not clean or final_clean, "A clean source tree became dirty during packaging.")
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     sums_path.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in (output, archive, manifest_path)))
     report["status"] = "passed"
