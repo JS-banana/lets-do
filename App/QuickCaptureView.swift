@@ -52,6 +52,7 @@ struct CaptureSheet: View {
     let close: () -> Bool
     let save: () -> Void
     var embedded = false
+    var dismissal: InspectorDismissal.Handle?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appTheme) private var theme
     @State private var showingDate = false
@@ -96,7 +97,7 @@ struct CaptureSheet: View {
         .background(theme.surface(colorScheme))
         .tint(theme.accentText(colorScheme))
         .environment(\.locale, Locale(identifier: "zh_CN"))
-        .background(InspectorDismissal(enabled: !showingDate, dismiss: close))
+        .background(InspectorDismissal(handle: dismissal, enabled: !showingDate, dismiss: close))
         .frame(minWidth: embedded ? 0 : 380, maxWidth: embedded ? .infinity : 520,
                minHeight: embedded ? 0 : 320, maxHeight: embedded ? nil : 600)
     }

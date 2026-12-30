@@ -20,6 +20,10 @@ enum AppMotion {
         reduceMotion ? nil : .smooth(duration: 0.28)
     }
 
+    static func searchOffset(entered: Bool, reduceMotion: Bool) -> CGFloat {
+        entered || reduceMotion ? 0 : -6
+    }
+
     /// Enter and leave from an edge.
     static func slide(from edge: Edge, _ reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)

@@ -6,6 +6,8 @@ struct TaskDetail: View {
     @ObservedObject private var reminders: MacReminders
     let task: TaskSnapshot
     let dismissal: InspectorDismissal.Handle
+    let returnToSearch: (() -> Void)?
+    @Environment(TaskSearchSession.self) private var search: TaskSearchSession?
     @ObservedObject var session: TaskEditSession
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskTypeface) private var typeface
@@ -17,12 +19,14 @@ struct TaskDetail: View {
     @State private var showingReminderHandoff = false
     @State private var showingDraftTitleChoice = false
 
-    init(model: AppModel, task: TaskSnapshot, session: TaskEditSession, dismissal: InspectorDismissal.Handle) {
+    init(model: AppModel, task: TaskSnapshot, session: TaskEditSession, dismissal: InspectorDismissal.Handle,
+         returnToSearch: (() -> Void)? = nil) {
         self.model = model
         self.reminders = model.reminders
         self.task = task
         self.session = session
         self.dismissal = dismissal
+        self.returnToSearch = returnToSearch
     }
 
     private var hasCurrentStore: Bool { model.loaded && model.store === session.store }
@@ -107,7 +111,7 @@ struct TaskDetail: View {
                 if task.deletedAt == nil {
                     TaskCompletionButton(task: task) {
                         TaskWritingEditor.finishEditing()
-                        guard persistEditorDraft(), commitIfChanged() else { return }
+                        guard persistEditorDraft(), session.commitIfChanged(in: model) else { return }
                         let current = model.tasks.first(where: { $0.id == task.id }) ?? task
                         model.toggleCompletion(current)
                     }
@@ -128,6 +132,22 @@ struct TaskDetail: View {
                     Spacer(minLength: 0)
                 }
                 taskActions
+            }
+            if let returnToSearch {
+                Button(action: returnToSearch) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left").font(.caption.weight(.semibold))
+                        Text("返回搜索结果").font(.callout)
+                    }
+                    .foregroundStyle(theme.accentText(colorScheme))
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("returnToSearch")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 22)
+                .padding(.top, 4)
             }
             if session.needsTitleChoice && task.deletedAt == nil {
                 Button("旧草稿标题有变化，选择保留的标题…", action: saveContent)
@@ -162,11 +182,11 @@ struct TaskDetail: View {
             MacReminderHandoffView(reminders: model.reminders, task: task, isCurrent: { hasCurrentStore })
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .inactive, !showingHistory, !showingDraftTitleChoice, !showingReminderHandoff,
+            guard phase == .inactive, search?.isPresented != true, !showingHistory, !showingDraftTitleChoice, !showingReminderHandoff,
                   (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
-            commitIfChanged()
+            session.commitIfChanged(in: model)
         }
-        .onDisappear { commitIfChanged() }
+        .onDisappear { session.commitIfChanged(in: model) }
         .sheet(isPresented: $showingHistory) { versionHistory }
         .confirmationDialog("旧草稿和当前任务的标题不同", isPresented: $showingDraftTitleChoice, titleVisibility: .visible) {
             Button("保留当前任务标题") { commitContent(title: nil) }
@@ -275,34 +295,11 @@ struct TaskDetail: View {
         commitContent(title: session.titleChange)
     }
 
-    /// Leaving the editor (or toggling completion from inside it) commits one revision when
-    /// edits can be saved automatically. A restored draft whose title needs a choice, an
-    /// empty title or a trashed task stays a local draft instead.
-    @discardableResult
-    private func commitIfChanged() -> Bool {
-        guard hasCurrentStore, session.changed, !session.needsTitleChoice,
-              session.writing.hasTitle,
-              let current = model.tasks.first(where: { $0.id == task.id }), current.deletedAt == nil else { return true }
-        // Another window may have committed or cleaned the shared draft; a failed commit
-        // writes this editor's text back so it can be recovered on the next opening.
-        if !commitContent(title: session.titleChange) {
-            persistEditorDraft()
-            return false
-        }
-        return true
-    }
-
     @discardableResult
     private func closeDetail() -> Bool {
-        guard model.selection == task.id else { return true }
+        guard model.editSession === session else { return true }
         TaskWritingEditor.finishEditing()
-        // The draft must reach disk before closing; then commit synchronously so an outside
-        // click (such as toggling a list row) observes the saved state. A failed commit reports
-        // its error and keeps the draft for the next opening.
-        guard persistEditorDraft() else { return false }
-        _ = commitIfChanged()
-        model.selection = nil
-        return true
+        return session.close(in: model)
     }
 
     @discardableResult
@@ -325,6 +322,7 @@ struct InspectorDismissal: NSViewRepresentable {
         }
     }
 
+    @Environment(TaskSearchSession.self) private var search: TaskSearchSession?
     var handle: Handle?
     let enabled: Bool
     let dismiss: () -> Bool
@@ -332,15 +330,18 @@ struct InspectorDismissal: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         handle?.current = context.coordinator
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak view, coordinator = context.coordinator] event in
-            guard coordinator.enabled, let view, let window = view.window, event.window === window else { return event }
+        context.coordinator.handle = handle
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak view, weak search, coordinator = context.coordinator] event in
+            guard coordinator.enabled, let view, let window = view.window, event.window === window,
+                  search?.isPresented != true else { return event }
             if event.type == .keyDown {
                 guard event.keyCode == 53,
                       (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return event }
                 _ = coordinator.dismiss()
                 return nil
             }
-            guard !view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { return event }
+            guard search?.focus.isTrigger(event) != true,
+                  !view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { return event }
             return coordinator.dismiss() ? event : nil
         }
         return view
@@ -354,9 +355,12 @@ struct InspectorDismissal: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
+        coordinator.monitor = nil
+        if coordinator.handle?.current === coordinator { coordinator.handle?.current = nil }
     }
 
     final class Coordinator {
+        weak var handle: Handle?
         var dismiss: () -> Bool
         var enabled: Bool
         var monitor: Any?

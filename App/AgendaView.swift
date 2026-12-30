@@ -38,7 +38,6 @@ struct TaskAgendaRow: View {
     var selected = false
     var showSchedule = false
     var showBookmark = true
-    var previewQuery = ""
     var previewLines = 1
     var trailingMeta: String?
     var reschedule: ((TaskSchedule) -> Bool)?
@@ -63,9 +62,9 @@ struct TaskAgendaRow: View {
     private var notePreview: String? {
         guard let body = task.currentNote?.body, !body.isEmpty else { return nil }
         if previewLines > 1 {
-            return TaskWritingText.previewSnippet(in: body, matching: previewQuery)
+            return TaskWritingText.previewSnippet(in: body)
         }
-        return TaskWritingText.previewLine(in: body, matching: previewQuery)
+        return TaskWritingText.previewLine(in: body)
     }
 
     var body: some View {

@@ -53,25 +53,6 @@ final class ProjectListTests: XCTestCase {
         XCTAssertEqual(ProjectList.todoOpen(in: tasks), [plain])
     }
 
-    func testProjectSearchMatchesTitleAndBodyAndSplitsCompletedSection() {
-        let openTitle = task("周报工具", body: "先做草稿", mark: 10)
-        let openBody = task("自动化脚本", body: "读取 git log 生成周报", mark: 20)
-        let doneOld = task("旧周报脚本", body: "已上线", mark: 30, completedAt: 100)
-        let doneNew = task("新工具", body: "也支持周报导出", mark: 5, completedAt: 200)
-        let trashed = task("已删周报", body: "周报", mark: 40, deletedAt: 300)
-        let regular = task("写周报", body: "普通待办的周报")
-        let all = [openTitle, openBody, doneOld, doneNew, trashed, regular]
-
-        let results = ProjectList.search(in: all, matching: "周报")
-        XCTAssertEqual(results.open.map(\.id), [openBody.id, openTitle.id])
-        XCTAssertEqual(results.completed.map(\.id), [doneNew.id, doneOld.id])
-        XCTAssertEqual(results.totalCount, 4)
-
-        let emptyQuery = ProjectList.search(in: all, matching: "   ")
-        XCTAssertEqual(emptyQuery.open.map(\.id), [openBody.id, openTitle.id])
-        XCTAssertTrue(emptyQuery.completed.isEmpty)
-    }
-
     func testTrashAndCompletedSortByEventTimestampDescending() throws {
         let low = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000010"))
         let high = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000020"))
@@ -85,7 +66,6 @@ final class ProjectListTests: XCTestCase {
         let all = [del1, del2High, del2Low, del3, done1, done2, active]
 
         XCTAssertEqual(ProjectList.trash(in: all).map(\.id), [del3.id, del2Low.id, del2High.id, del1.id])
-        XCTAssertEqual(ProjectList.trash(in: all, matching: "笔记").map(\.id), [del2Low.id, del2High.id, del1.id])
         XCTAssertEqual(ProjectList.completed(in: all).map(\.id), [done2.id, done1.id])
     }
 

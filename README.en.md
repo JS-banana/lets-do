@@ -22,7 +22,9 @@
 
 Press `⌃⌥N` in any app while Let’s Do is running. Write the title, press Return, and keep writing. For a short film, that might be a shot list. For a product idea, start with the built-in brief. Close an existing task to save your edits, or copy its title and note in one click from the More menu.
 
-Flag larger ideas as projects to browse them with two-line note previews in **项目**. Search across titles and note bodies—including completed projects—and schedule any of them onto a week or a day when you are ready.
+Flag larger ideas as projects to browse them with two-line note previews in **项目**. Schedule them for a week or a day when you’re ready.
+
+Remember a line from a note? Press `⌘F` in the main window to search titles and saved notes, including completed tasks. Narrow the results to projects or search Trash separately. Press `Esc` to pick up where you left off.
 
 ## Plan a week in the context of the month
 

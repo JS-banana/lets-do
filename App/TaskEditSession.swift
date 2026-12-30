@@ -135,6 +135,32 @@ final class TaskEditSession: ObservableObject {
         self.committedSourceID = nil
     }
 
+    /// Empty titles, restored titles awaiting a decision and trashed tasks stay drafts.
+    /// A failed transaction must veto navigation, even after a successful draft write.
+    @discardableResult
+    func commitIfChanged(in model: AppModel) -> Bool {
+        guard model.loaded, model.store === store, changed, !needsTitleChoice, writing.hasTitle,
+              let task = model.tasks.first(where: { $0.id == taskID }), task.deletedAt == nil else { return true }
+        if model.perform({ _ in try commit(title: titleChange) }) { return true }
+        persist(in: task)
+        return false
+    }
+
+    func close(in model: AppModel) -> Bool {
+        guard model.editSession === self else { return true }
+        guard model.loaded, model.store === store else { return false }
+        if let task = model.selected {
+            guard persist(in: task), commitIfChanged(in: model) else { return false }
+        } else if changed, let error {
+            // A refresh can quarantine this record. Leave its on-disk draft alone,
+            // and don't discard the buffer if the last draft write failed.
+            model.error = error
+            return false
+        }
+        model.selection = nil
+        return true
+    }
+
     func commit(title: String?) throws {
         let saved = try store.updateContent(id: taskID, title: title, revisionID: draftID,
                                             body: writing.body, formatting: writing.formatting, parentIDs: parents)
