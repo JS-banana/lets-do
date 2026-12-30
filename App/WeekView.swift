@@ -78,7 +78,11 @@ struct WeekView: View {
                                             }
                                     }.frame(width: column, height: Self.weekdayHeaderHeight)
                                         .background(dayFill(day))
-                                        .overlay(alignment: .trailing) { Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1) }
+                                        .overlay(alignment: .trailing) {
+                                            if day != weekDays.last {
+                                                Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
+                                            }
+                                        }
                                 }.buttonStyle(.plain).disabled(!day.supportsCalendarGrid)
                                     .accessibilityLabel(AppStyle.dayLabel(day) + (day == today ? "，今天" : ""))
                                     .onHover { updateHover(for: day, inside: $0) }
@@ -111,8 +115,10 @@ struct WeekView: View {
                                     }.frame(width: column)
                                         .disabled(!day.supportsCalendarGrid)
                                         .overlay(alignment: .trailing) {
-                                            Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
-                                                .allowsHitTesting(false).accessibilityHidden(true)
+                                            if day != weekDays.last {
+                                                Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1)
+                                                    .allowsHitTesting(false).accessibilityHidden(true)
+                                            }
                                         }
                                 }
                             }
@@ -171,8 +177,16 @@ struct WeekView: View {
                 }
             }
             .background(theme.surface(colorScheme))
-            .overlay(alignment: .top) { Divider() }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
         .accessibilityIdentifier("weekPlanner")
     }
 

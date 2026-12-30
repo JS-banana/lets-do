@@ -1,19 +1,20 @@
 import SwiftUI
 
 enum TaskDestination: String {
-    case today = "今天", calendar = "日历", todo = "待办", completed = "已完成", trash = "回收站"
+    case today = "今天", calendar = "日历", projects = "项目", todo = "待办", completed = "已完成", trash = "回收站"
 
     var symbol: String {
         switch self {
         case .today: "sun.max"
         case .calendar: "calendar"
+        case .projects: "flag"
         case .todo: "list.bullet"
         case .completed: "checkmark.circle"
         case .trash: "trash"
         }
     }
 
-    var hasQuickEntry: Bool { self == .today || self == .todo }
+    var hasQuickEntry: Bool { self == .today || self == .projects || self == .todo }
     var acceptsNewTasks: Bool { hasQuickEntry || self == .calendar }
 }
 
@@ -29,7 +30,7 @@ struct TaskSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 2) {
-                ForEach([TaskDestination.today, .calendar, .todo], id: \.self, content: row)
+                ForEach([TaskDestination.today, .calendar, .projects, .todo], id: \.self, content: row)
                 Rectangle()
                     .fill(Color(nsColor: .separatorColor))
                     .frame(height: 0.5)

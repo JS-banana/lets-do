@@ -26,23 +26,74 @@ final class AppModel: ObservableObject {
     }
     @Published var storePath = ""
     @Published var loaded = false
-    struct CompletionFeedback: Identifiable {
+    struct UndoFeedback: Identifiable, Equatable {
+        enum Action: Equatable {
+            case completion(previousCompletedAt: Date?, committedCompletedAt: Date?, committedUpdatedAt: Date?)
+            case trash(deletedAt: Date, deadline: Date)
+
+            var isTrash: Bool {
+                if case .trash = self { return true }
+                return false
+            }
+        }
+
         let id = UUID()
         let taskID: UUID
         let title: String
-        let previousValue: Bool
+        let action: Action
         let storePath: String
+
+        var description: String {
+            switch action {
+            case .completion(let previousCompletedAt, _, _):
+                return (previousCompletedAt != nil ? "撤销设为未完成：" : "撤销完成：") + title
+            case .trash:
+                return "撤销删除：" + title
+            }
+        }
+
+        func canUndo(in tasks: [TaskSnapshot], storePath: String, now: Date = Date()) -> Bool {
+            guard self.storePath == storePath,
+                  let task = tasks.first(where: { $0.id == taskID }) else { return false }
+            switch action {
+            case let .completion(_, committedCompletedAt, committedUpdatedAt):
+                return task.deletedAt == nil
+                    && TaskStore.sameTimestamp(task.completedAt, committedCompletedAt)
+                    && (committedUpdatedAt.map { TaskStore.sameTimestamp(task.updatedAt, $0) } ?? true)
+            case let .trash(deletedAt, deadline):
+                return now <= deadline && TaskStore.sameTimestamp(task.deletedAt, deletedAt)
+            }
+        }
+
+        @MainActor
+        @discardableResult
+        func apply(to store: TaskStore) throws -> Bool {
+            switch action {
+            case let .completion(previousCompletedAt, committedCompletedAt, committedUpdatedAt):
+                return try store.undoCompletion(id: taskID, expectedCompletedAt: committedCompletedAt,
+                                                expectedUpdatedAt: committedUpdatedAt,
+                                                restoreCompletedAt: previousCompletedAt)
+            case let .trash(deletedAt, deadline):
+                return try store.undoMoveToTrash(id: taskID, expectedDeletedAt: deletedAt, notAfter: deadline)
+            }
+        }
     }
-    @Published private(set) var completionFeedback: CompletionFeedback?
-    private var completionTimeout: Task<Void, Never>?
+    @Published private(set) var undoFeedback: UndoFeedback?
+    private var undoTimeout: Task<Void, Never>?
+    var undoWindow: Duration = .seconds(8)
     let capture = CaptureDraft()
-    let reminders = MacReminders()
+    let reminders: MacReminders
     private var reminderChanges: AnyCancellable?
     private let localChanges = PassthroughSubject<Void, Never>()
     private var localReminderChanges: AnyCancellable?
     private var lastReminderDigest: Int?
 
-    init() {
+    init(reminders: MacReminders = MacReminders()) {
+        self.reminders = reminders
+        reminders.deferredTrashTaskID = { [weak self] in
+            guard let feedback = self?.undoFeedback, feedback.action.isTrash else { return nil }
+            return feedback.taskID
+        }
         localReminderChanges = localChanges
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
             .sink { [weak self] in
@@ -75,7 +126,7 @@ final class AppModel: ObservableObject {
         capture.detach()
         reminders.attach(nil)
         lastReminderDigest = nil
-        clearCompletionFeedback()
+        clearUndoFeedback(flushDeferredTrash: false)
         loaded = false
         tasks = []
         unreadableTasks = 0
@@ -92,19 +143,8 @@ final class AppModel: ObservableObject {
             let session = try StoreSession.forMainApp(blockedSession: blockedSession)
             let directory = try session.directory()
             let opened = try TaskStore(directory: directory, session: StoreSession.isLocalBuild ? nil : session)
-            opened.onChange = { [weak self] in self?.reload() }
-            opened.onHistoryReadFailure = { [weak self] in self?.status = "本机历史读取失败；本机数据保留" }
-            store = opened
-            storePath = directory.path
-            apply(try opened.startMainSession())
-            if selection == nil, previousPath == storePath,
-               let previousSelection, tasks.contains(where: { $0.id == previousSelection }) {
-                selection = previousSelection
-            }
-            status = StoreSession.isLocalBuild ? "独立本地测试库" : "本机任务库"
-            loaded = true
-            capture.attach(to: opened, tasks: tasks, skipping: unreadableIDs)
-            reminders.attach(opened)
+            try attach(store: opened, status: StoreSession.isLocalBuild ? "独立本地测试库" : "本机任务库",
+                       previousPath: previousPath, previousSelection: previousSelection)
             Task { await reminders.refreshIfConnected(onActivation: NSApp.isActive) }
             if !retiringWidgets.isEmpty {
                 await WidgetExtensionRecovery.waitForExit(retiringWidgets)
@@ -122,6 +162,26 @@ final class AppModel: ObservableObject {
             self.error = "存储未打开：\(error.localizedDescription) 原库已保留。"
             status = "启动失败 · 没有删库重建"
         }
+    }
+
+    func attach(store opened: TaskStore, status: String = "本机任务库",
+                previousPath: String? = nil, previousSelection: UUID? = nil) throws {
+        clearUndoFeedback(flushDeferredTrash: false)
+        lastReminderDigest = nil
+        selection = nil
+        opened.onChange = { [weak self] in self?.reload() }
+        opened.onHistoryReadFailure = { [weak self] in self?.status = "本机历史读取失败；本机数据保留" }
+        store = opened
+        storePath = opened.directory.path
+        apply(try opened.startMainSession())
+        if selection == nil, previousPath == storePath,
+           let previousSelection, tasks.contains(where: { $0.id == previousSelection }) {
+            selection = previousSelection
+        }
+        self.status = status
+        loaded = true
+        capture.attach(to: opened, tasks: tasks, skipping: unreadableIDs)
+        reminders.attach(opened)
     }
 
     func openTask(id: UUID) {
@@ -146,6 +206,9 @@ final class AppModel: ObservableObject {
 
     private func apply(_ read: TaskStore.ReadableTasks) {
         tasks = read.tasks
+        if let feedback = undoFeedback, !feedback.canUndo(in: tasks, storePath: storePath) {
+            clearUndoFeedback(flushDeferredTrash: true)
+        }
         var digest = Hasher()
         for task in tasks {
             digest.combine(task.id)
@@ -199,34 +262,82 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private var undoWindowSeconds: TimeInterval {
+        Double(undoWindow.components.seconds) + Double(undoWindow.components.attoseconds) / 1e18
+    }
+
     @discardableResult
-    func toggleCompletion(_ task: TaskSnapshot) -> CompletionFeedback? {
-        guard perform({ try $0.setCompleted(id: task.id, completed: !task.isCompleted) }) else { return nil }
-        let feedback = CompletionFeedback(taskID: task.id, title: task.title,
-                                          previousValue: task.isCompleted, storePath: storePath)
-        completionTimeout?.cancel()
-        completionFeedback = feedback
+    func toggleCompletion(_ task: TaskSnapshot) -> UndoFeedback? {
+        var change: TaskStore.CompletionChange?
+        guard perform({ change = try $0.toggleCompletionForUndo(id: task.id, completed: !task.isCompleted) }),
+              let change else { return nil }
+        // A completed task already has a unique `completedAt` timestamp; only a reopen
+        // (nil `completedAt`) needs `updatedAt` to distinguish an external complete+reopen.
+        let expectedUpdatedAt: Date? = change.committedCompletedAt == nil ? change.committedUpdatedAt : nil
+        return recordUndo(taskID: task.id, title: task.title,
+                          action: .completion(previousCompletedAt: change.previousCompletedAt,
+                                              committedCompletedAt: change.committedCompletedAt,
+                                              committedUpdatedAt: expectedUpdatedAt),
+                          duration: undoWindow)
+    }
+
+    @discardableResult
+    func moveToTrash(_ task: TaskSnapshot) -> UndoFeedback? {
+        var deletedAt: Date?
+        guard perform({ deletedAt = try $0.moveToTrash(id: task.id) }), let deletedAt else { return nil }
+        let deadline = deletedAt.addingTimeInterval(undoWindowSeconds)
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0 else {
+            clearUndoFeedback(flushDeferredTrash: true)
+            flushRemindersIfAutoSync()
+            return nil
+        }
+        return recordUndo(taskID: task.id, title: task.title,
+                          action: .trash(deletedAt: deletedAt, deadline: deadline),
+                          duration: .seconds(remaining))
+    }
+
+    private func recordUndo(taskID: UUID, title: String, action: UndoFeedback.Action,
+                            duration: Duration) -> UndoFeedback {
+        clearUndoFeedback(flushDeferredTrash: true)
+        let feedback = UndoFeedback(taskID: taskID, title: title, action: action, storePath: storePath)
+        undoFeedback = feedback
         // The undo window belongs to the action, even if all main windows close.
-        completionTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled, self?.completionFeedback?.id == feedback.id else { return }
-            self?.completionFeedback = nil
+        undoTimeout = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, self?.undoFeedback?.id == feedback.id else { return }
+            self?.clearUndoFeedback(flushDeferredTrash: true)
         }
         return feedback
     }
 
-    private func clearCompletionFeedback() {
-        completionTimeout?.cancel()
-        completionTimeout = nil
-        completionFeedback = nil
+    private func flushRemindersIfAutoSync() {
+        guard reminders.autoSync else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.reminders.autoSync else { return }
+            await self.reminders.refreshIfConnected()
+        }
     }
 
-    func undoCompletion() {
-        guard let feedback = completionFeedback, feedback.storePath == storePath,
-              let task = tasks.first(where: { $0.id == feedback.taskID }), task.deletedAt == nil,
-              task.isCompleted != feedback.previousValue else { clearCompletionFeedback(); return }
-        if perform({ try $0.setCompleted(id: feedback.taskID, completed: feedback.previousValue) }) {
-            clearCompletionFeedback()
+    private func clearUndoFeedback(flushDeferredTrash: Bool) {
+        let previous = undoFeedback
+        undoTimeout?.cancel()
+        undoTimeout = nil
+        undoFeedback = nil
+        guard flushDeferredTrash, let previous, previous.action.isTrash,
+              previous.storePath == storePath,
+              tasks.first(where: { $0.id == previous.taskID })?.deletedAt != nil else { return }
+        flushRemindersIfAutoSync()
+    }
+
+    func undoLastAction() {
+        guard let feedback = undoFeedback, feedback.canUndo(in: tasks, storePath: storePath) else {
+            clearUndoFeedback(flushDeferredTrash: true)
+            return
+        }
+        var applied = false
+        if perform({ applied = try feedback.apply(to: $0) }) {
+            clearUndoFeedback(flushDeferredTrash: !applied)
         }
     }
 

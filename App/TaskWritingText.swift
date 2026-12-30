@@ -8,6 +8,18 @@ struct TaskWriting: Equatable {
     var hasText: Bool { !title.isEmpty || !body.isEmpty }
     var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    /// Plain text representation for copying the live task title and note body.
+    var plainTextForCopy: String {
+        let titlePresent = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let bodyPresent = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        switch (titlePresent, bodyPresent) {
+        case (true, true): return "\(title)\n\n\(body)"
+        case (true, false): return title
+        case (false, true): return body
+        case (false, false): return ""
+        }
+    }
+
     static func notePrefix(_ notes: String, beforeExistingBody: Bool) -> String {
         guard beforeExistingBody, !notes.isEmpty, !notes.hasSuffix("\n") else { return notes }
         return notes + "\n"
@@ -100,6 +112,31 @@ enum TaskWritingText {
         let clipped = start > text.startIndex && !text[text.index(before: start)].isNewline
         let line = text[start...].prefix(160).prefix { !$0.isNewline }
         return (clipped ? "…" : "") + line.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Continuous multi-line preview for project rows, collapsing line breaks so two lines
+    /// stay readable even for short bulleted or template notes.
+    static func previewSnippet(in body: String, matching query: String) -> String? {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let hit = query.isEmpty ? nil : Range((text as NSString).localizedStandardRange(of: query), in: text)
+        let start: String.Index
+        let clipped: Bool
+        if let hit {
+            let prefix = text[..<hit.lowerBound].suffix(14)
+            start = prefix.lastIndex(where: \.isNewline).map { text.index(after: $0) } ?? prefix.startIndex
+            clipped = start > text.startIndex && !text[text.index(before: start)].isNewline
+        } else {
+            start = text.startIndex
+            clipped = false
+        }
+        let collapsed = text[start...].prefix(320)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        return (clipped ? "…" : "") + collapsed
     }
 
     /// A multi-line paste into the title keeps the first line there and sends

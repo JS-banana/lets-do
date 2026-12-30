@@ -21,7 +21,10 @@ struct QuickCaptureView: View {
         }, save: {
             if draft.save(using: model) { dismissWindow(id: "capture") }
         })
-        .onAppear { draft.mainWindowID = nil }
+        .onAppear {
+            draft.mainWindowID = nil
+            draft.quickWindowOpen = true
+        }
         .task {
             // A launch from the widget's quick capture opens only this window.
             GlobalCaptureHotKey.shared.install { [openWindow, model] in model.openQuickCapture(openWindow) }
@@ -32,7 +35,10 @@ struct QuickCaptureView: View {
             draft.mainWindowID = nil
             draft.begin(schedule: schedule)
         }
-        .onDisappear { draft.persist() }
+        .onDisappear {
+            draft.quickWindowOpen = false
+            draft.persist()
+        }
         .alert("未能保存", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("知道了") { model.error = nil }
         } message: { Text(model.error ?? "") }

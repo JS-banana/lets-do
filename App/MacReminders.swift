@@ -104,6 +104,13 @@ final class MacReminders: ObservableObject {
 
     @Published private var handoffStates: [UUID: MacReminderHandoffStatus] = [:]
     private var handoffs: [UUID: ReminderExport] = [:]
+    /// While a newly trashed task is inside the undo window (either in this process or via a
+    /// recent shared `deletedAt` timestamp across processes), defer deleting its synced reminder
+    /// so undoing preserves the original EventKit item and private fields.
+    var deferredTrashTaskID: () -> UUID? = { nil }
+    let trashUndoGrace: TimeInterval
+    private var deferredTrashRefresh: Task<Void, Never>?
+    private var deferredTrashDeadline: Date?
     private var refreshQueued = false
     private var attemptedPermissionRecovery = false
     private(set) var hasPriorLinks = false
@@ -146,8 +153,44 @@ final class MacReminders: ObservableObject {
     private weak var store: TaskStore?
     private var generation = UUID()
 
-    init() { source = SystemReminderSource() }
-    init(source: any MacReminderSource) { self.source = source }
+    init() {
+        source = SystemReminderSource()
+        // Keep a 1-second margin past AppModel's 8-second undo window so a peer instance
+        // never removes a synced reminder before another instance's undo deadline closes.
+        trashUndoGrace = 9
+    }
+    init(source: any MacReminderSource, trashUndoGrace: TimeInterval = 0) {
+        self.source = source
+        self.trashUndoGrace = trashUndoGrace
+    }
+
+    private func remainingTrashGrace(for task: TaskSnapshot, now: Date = Date()) -> TimeInterval? {
+        guard let deletedAt = task.deletedAt else { return nil }
+        if deferredTrashTaskID() == task.id { return 0 }
+        guard trashUndoGrace > 0 else { return nil }
+        let elapsed = now.timeIntervalSince(deletedAt)
+        // Tolerate small backward system-clock adjustments (e.g. NTP) without deferring
+        // indefinitely for corrupt far-future backup timestamps.
+        guard elapsed >= -5 && elapsed < trashUndoGrace else { return nil }
+        return trashUndoGrace - elapsed
+    }
+
+    private func scheduleDeferredTrashRefresh(after delay: TimeInterval) {
+        guard delay > 0 else { return }
+        let wait = delay + 0.05
+        let now = Date()
+        let target = now.addingTimeInterval(wait)
+        if let existing = deferredTrashDeadline, existing > now, existing <= target { return }
+        deferredTrashRefresh?.cancel()
+        deferredTrashDeadline = target
+        deferredTrashRefresh = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            self.deferredTrashDeadline = nil
+            guard self.autoSync else { return }
+            await self.refreshIfConnected()
+        }
+    }
 
     private func updateAuthorization() {
         authorized = source.authorized
@@ -165,6 +208,9 @@ final class MacReminders: ObservableObject {
         syncSummary = ReminderSyncSummary()
         previewItems = [:]
         refreshQueued = false
+        deferredTrashRefresh?.cancel()
+        deferredTrashRefresh = nil
+        deferredTrashDeadline = nil
         lists = []
         candidates = []
         selectedListID = nil
@@ -303,6 +349,7 @@ final class MacReminders: ObservableObject {
             var fetched: [MacReminderScope: [MacReminderCandidate]] = [:]
             var verified: [UUID: MacReminderCandidate] = [:]
             var examined: [UUID: ReminderExport] = [:]
+            var nextDeferredDelay: TimeInterval?
             let includeAll = autoSync || forPreview
             var scopes = Set(exports.values.map(\.scope))
             if includeAll {
@@ -336,8 +383,15 @@ final class MacReminders: ObservableObject {
                     let byMarker = Dictionary(grouping: scoped.filter { $0.marker != nil }, by: \.marker)
                     let before = try ReminderLinks.read(from: store.directory).exports ?? [:]
                     let readable = try store.readableSnapshots()
+                    let readableByID = Dictionary(uniqueKeysWithValues: readable.tasks.map { ($0.id, $0) })
                     var checked: [UUID] = []
                     for (id, link) in linked where before[id] == link && !readable.unreadableIDs.contains(id) {
+                        if let task = readableByID[id], let remaining = remainingTrashGrace(for: task) {
+                            if remaining > 0 {
+                                nextDeferredDelay = nextDeferredDelay.map { min($0, remaining) } ?? remaining
+                            }
+                            continue
+                        }
                         do {
                             verified[id] = try reconcile(id, link: link, matches: byMarker[link.marker] ?? [],
                                                          store: store, readable: readable)
@@ -352,6 +406,7 @@ final class MacReminders: ObservableObject {
                 }
             }
             guard isCurrent(token, store: store) else { return }
+            if let nextDeferredDelay { scheduleDeferredTrashRefresh(after: nextDeferredDelay) }
             previewItems = fetched
             let latest = try ReminderLinks.read(from: store.directory)
             autoSync = latest.autoSync == true
@@ -551,6 +606,7 @@ final class MacReminders: ObservableObject {
         let byID = Dictionary(uniqueKeysWithValues: readable.tasks.map { ($0.id, $0) })
         let directory = store.directory
         let current = try ReminderLinks.read(from: directory)
+        var nextDeferredDelay: TimeInterval?
         for (id, export) in current.exports ?? [:] {
             // Never act on a link first created (or replaced) during this round's fetch.
             guard isCurrent(token, store: store), source.authorized, let index = indexes[export.scope],
@@ -564,6 +620,12 @@ final class MacReminders: ObservableObject {
                 let item = verified[id]
                 if let item, source.current(item.id) != item { continue }
                 if task.deletedAt != nil {
+                    if let remaining = remainingTrashGrace(for: task) {
+                        if remaining > 0 {
+                            nextDeferredDelay = nextDeferredDelay.map { min($0, remaining) } ?? remaining
+                        }
+                        continue
+                    }
                     if !(index.markers[export.marker] ?? []).isEmpty && export.synced != nil {
                         guard let item, item.externalID == export.externalID else { continue }
                         try source.remove(item.id, expecting: export.scope, marker: export.marker, externalID: item.externalID)
@@ -577,6 +639,7 @@ final class MacReminders: ObservableObject {
                 message = error.localizedDescription
             }
         }
+        if let nextDeferredDelay { scheduleDeferredTrashRefresh(after: nextDeferredDelay) }
     }
 
     private func linkNewTasks(_ tasks: [TaskSnapshot], selected: MacReminderScope, indexes: [MacReminderScope: FetchedList],

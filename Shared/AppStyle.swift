@@ -45,6 +45,16 @@ enum AppStyle {
         return "\(prefix)\(Int(parts[1])!)月\(Int(parts[2])!)日"
     }
 
+    /// Safely formats persisted historical timestamps (such as `completedAt` or `deletedAt`)
+    /// without crashing when an imported backup contains an out-of-range year.
+    static func dayLabel(for date: Date, timeZone: TimeZone = .current) -> String? {
+        guard date.timeIntervalSinceReferenceDate.isFinite else { return nil }
+        if let day = Day(validatingDate: date, timeZone: timeZone) {
+            return dayLabel(day)
+        }
+        return date.formatted(.dateTime.year().month().day().locale(Locale(identifier: "zh_CN")))
+    }
+
     static func monthLabel(_ day: Day) -> String {
         let parts = day.rawValue.split(separator: "-")
         return "\(parts[0])年\(Int(parts[1])!)月"

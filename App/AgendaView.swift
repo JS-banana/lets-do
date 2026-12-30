@@ -39,6 +39,8 @@ struct TaskAgendaRow: View {
     var showSchedule = false
     var showBookmark = true
     var previewQuery = ""
+    var previewLines = 1
+    var trailingMeta: String?
     var reschedule: ((TaskSchedule) -> Bool)?
     let complete: () -> Void
     let open: () -> Void
@@ -53,8 +55,16 @@ struct TaskAgendaRow: View {
         task.schedule == .none ? "未安排" : AppStyle.scheduleLabel(task.schedule)
     }
 
+    private var rowAccessibilityValue: String {
+        guard let trailingMeta else { return scheduleLabel }
+        return task.schedule == .none ? trailingMeta : "\(trailingMeta)，原安排\(scheduleLabel)"
+    }
+
     private var notePreview: String? {
         guard let body = task.currentNote?.body, !body.isEmpty else { return nil }
+        if previewLines > 1 {
+            return TaskWritingText.previewSnippet(in: body, matching: previewQuery)
+        }
         return TaskWritingText.previewLine(in: body, matching: previewQuery)
     }
 
@@ -70,7 +80,10 @@ struct TaskAgendaRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let notePreview {
                         Text(notePreview)
-                            .font(typeface.note(size: 12, fallback: .callout)).foregroundStyle(.secondary).lineLimit(reschedule == nil ? 2 : 1)
+                            .font(typeface.note(size: 12, fallback: .callout))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(previewLines > 1 ? 2 : 0)
+                            .lineLimit(previewLines > 1 ? previewLines : (reschedule == nil ? 2 : 1))
                     }
                     if task.heads.count > 1 {
                         Label("\(task.heads.count) 个正文分支", systemImage: "arrow.triangle.branch")
@@ -82,14 +95,14 @@ struct TaskAgendaRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("打开任务：\(task.title)")
-            .accessibilityValue(scheduleLabel)
+            .accessibilityValue(rowAccessibilityValue)
             .accessibilityIdentifier("day-task-\(task.id.uuidString)")
 
             if showBookmark && task.isBookmarked && !task.isCompleted && task.deletedAt == nil {
-                Image(systemName: "bookmark.fill")
+                Image(systemName: "flag.fill")
                     .font(.system(size: 11)).foregroundStyle(theme.accentText(colorScheme))
                     .frame(height: 32)
-                    .help("已加入备选").accessibilityLabel("已加入备选")
+                    .help("项目").accessibilityLabel("项目")
             }
             if let reschedule {
                 Button { choosingDate = true } label: {
@@ -113,6 +126,9 @@ struct TaskAgendaRow: View {
                 .popover(isPresented: $choosingDate) {
                     TaskDatePopover(schedule: task.schedule, apply: reschedule, close: { choosingDate = false })
                 }
+            } else if let trailingMeta {
+                Text(trailingMeta).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    .frame(minHeight: 32)
             } else if showSchedule {
                 Text(scheduleLabel).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                     .frame(minHeight: 32)

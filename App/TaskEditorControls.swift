@@ -30,9 +30,9 @@ struct TaskBookmarkButton: View {
     @State private var hovered = false
 
     var body: some View {
-        let action = bookmarked ? "移出备选" : "加入备选"
+        let action = bookmarked ? "取消项目标记" : "标为项目"
         return Button { bookmarked.toggle() } label: {
-            Image(systemName: bookmarked ? "bookmark.fill" : "bookmark")
+            Image(systemName: bookmarked ? "flag.fill" : "flag")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(bookmarked || hovered ? theme.accentText(colorScheme) : Color.secondary)
                 .frame(width: 26, height: 28).contentShape(Rectangle())

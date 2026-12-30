@@ -156,7 +156,7 @@ struct SettingsView: View {
                         .disabled(!model.loaded)
                         .accessibilityIdentifier("exportBackup")
                 } label: {
-                    settingLabel("备份任务", detail: "导出任务、书签和全部正文版本。")
+                    settingLabel("备份任务", detail: "导出任务、项目标记和全部正文版本。")
                 }
                 LabeledContent {
                     Button("选择备份…") { importing = true }
