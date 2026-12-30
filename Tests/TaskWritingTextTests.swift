@@ -5,29 +5,17 @@ import XCTest
 @testable import LetsDo
 
 final class TaskWritingTextTests: XCTestCase {
-    func testTodoPreviewKeepsOneLineAndShowsTheBodyMatch() {
+    func testTodoPreviewKeepsOneLine() {
         let note = "\n  一句话概括需求。  \n\n用户和需求：创作者\r\n验收标准：小组件同步显示。"
-        XCTAssertEqual(TaskWritingText.previewLine(in: note, matching: ""), "一句话概括需求。")
-        XCTAssertEqual(TaskWritingText.previewLine(in: note, matching: "标题里才有"), "一句话概括需求。")
-        XCTAssertEqual(TaskWritingText.previewLine(in: note, matching: "同步"), "验收标准：小组件同步显示。")
-        let long = "标题\n" + String(repeating: "👩🏽‍💻", count: 200) + "Mac 版\n第二段"
-        XCTAssertEqual(TaskWritingText.previewLine(in: long, matching: "mac"),
-                       "…" + String(repeating: "👩🏽‍💻", count: 14) + "Mac 版")
-        XCTAssertNil(TaskWritingText.previewLine(in: "\n\n  ", matching: ""))
+        XCTAssertEqual(TaskWritingText.previewLine(in: note), "一句话概括需求。")
+        XCTAssertNil(TaskWritingText.previewLine(in: "\n\n  "))
     }
 
-    func testProjectPreviewSnippetCollapsesLinesAndCentersOnMatch() {
+    func testProjectPreviewSnippetCollapsesLines() {
         let note = "\n  用户和需求：创作者  \n\n使用流程：周末挑一个项目推进。\r\n验收标准：输出可直接执行。"
-        XCTAssertEqual(TaskWritingText.previewSnippet(in: note, matching: ""),
+        XCTAssertEqual(TaskWritingText.previewSnippet(in: note),
                        "用户和需求：创作者 使用流程：周末挑一个项目推进。 验收标准：输出可直接执行。")
-        XCTAssertEqual(TaskWritingText.previewSnippet(in: note, matching: "标题里才有"),
-                       "用户和需求：创作者 使用流程：周末挑一个项目推进。 验收标准：输出可直接执行。")
-        XCTAssertEqual(TaskWritingText.previewSnippet(in: note, matching: "周末"),
-                       "使用流程：周末挑一个项目推进。 验收标准：输出可直接执行。")
-        let long = "标题\n" + String(repeating: "👩🏽‍💻", count: 200) + "Mac 版\n第二段说明"
-        XCTAssertEqual(TaskWritingText.previewSnippet(in: long, matching: "mac"),
-                       "…" + String(repeating: "👩🏽‍💻", count: 14) + "Mac 版 第二段说明")
-        XCTAssertNil(TaskWritingText.previewSnippet(in: "\n\n   ", matching: ""))
+        XCTAssertNil(TaskWritingText.previewSnippet(in: "\n\n   "))
     }
 
     func testPlainTextForCopyFormatsTitleAndBody() {

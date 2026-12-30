@@ -6,7 +6,11 @@ import EventKit
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var tasks: [TaskSnapshot] = []
+    private(set) var libraryID = UUID()
+    private(set) var snapshotGeneration = 0
+    @Published var tasks: [TaskSnapshot] = [] {
+        didSet { snapshotGeneration &+= 1 }
+    }
     /// Tasks left out of `tasks` because a record could not be read; their records stay untouched.
     @Published private(set) var unreadableTasks = 0
     private(set) var unreadableIDs: Set<UUID> = []
@@ -128,6 +132,7 @@ final class AppModel: ObservableObject {
         lastReminderDigest = nil
         clearUndoFeedback(flushDeferredTrash: false)
         loaded = false
+        libraryID = UUID()
         tasks = []
         unreadableTasks = 0
         unreadableIDs = []
@@ -171,6 +176,7 @@ final class AppModel: ObservableObject {
         selection = nil
         opened.onChange = { [weak self] in self?.reload() }
         opened.onHistoryReadFailure = { [weak self] in self?.status = "本机历史读取失败；本机数据保留" }
+        libraryID = UUID()
         store = opened
         storePath = opened.directory.path
         apply(try opened.startMainSession())
