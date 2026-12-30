@@ -12,23 +12,23 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/bookmarks.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/search.png">
   <img src="docs/images/readme/writing.png" alt="今天的任务清单旁浮着一张详情卡片，写着骑行短片的开场构思和补拍清单">
 </picture>
 
-<p align="center"><sub><a href="docs/images/readme/writing.png">浅色 · 今天</a>　/　<a href="docs/images/readme/bookmarks.png">深色 · 备选</a>　·　Mac 实拍，使用示例任务和内置手写体</sub></p>
+<p align="center"><sub><a href="docs/images/readme/writing.png">浅色 · 今天</a>　/　<a href="docs/images/readme/search.png">深色 · 全局搜索</a>　·　Mac 实拍，使用示例任务和内置手写体</sub></p>
 
 ## 想到多少，先写多少
 
 Let’s Do 运行时，在任意应用按 `⌃⌥N`。第一行写标题，回车接着写。想剪一支短片，就把开场和要补拍的镜头列下来。想做一个产品，也可以从内置的需求模板写起。编辑已有任务时，收起详情就会保存；需要带到别处时，也可以在「更多」里一键复制标题和正文。
 
-想留待有空再推进的想法，可以标为项目，在侧栏的 **项目** 里集中浏览双行摘要。
+想留待有空再推进的想法，可以标为项目，在侧栏的 [**项目**](docs/images/readme/projects.png) 里集中浏览双行摘要。
 
 只记得正文里的一句话？在主窗口按 `⌘F`，就能从标题和已保存的正文里找回任务，包括已完成的。可以只看项目，也能单独搜回收站。按 `Esc` 回到刚才的位置。
 
 ## 先看整个月，再安排这一周
 
-![暖纸主题下的十二月月历，显示跨天拍摄、已完成任务和四项还没定到具体日期的周计划](docs/images/readme/month.png)
+![暖纸主题下的十二月月历，显示跨天的相册整理计划、已完成任务和四项还没定到具体日期的周计划](docs/images/readme/month.png)
 
 打开日历先看当月。点「待安排」选一周，把任务拖到具体某天。「今天」也会列出之前没做完的事。勾选完成或移入回收站后，点工具栏的「撤销」可以找回来。
 

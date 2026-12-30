@@ -12,23 +12,23 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/bookmarks.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/search.png">
   <img src="docs/images/readme/writing.png" alt="Today’s task list with a floating detail card holding the opening scene and shot list for a cycling film">
 </picture>
 
-<p align="center"><sub><a href="docs/images/readme/writing.png">Today in light mode</a> · <a href="docs/images/readme/bookmarks.png">Bookmarks in dark mode</a> · Sample tasks in the built-in handwriting style</sub></p>
+<p align="center"><sub><a href="docs/images/readme/writing.png">Today in light mode</a> · <a href="docs/images/readme/search.png">Search in dark mode</a> · Sample tasks in the built-in handwriting style</sub></p>
 
 ## Capture the idea while it’s fresh
 
 Press `⌃⌥N` in any app while Let’s Do is running. Write the title, press Return, and keep writing. For a short film, that might be a shot list. For a product idea, start with the built-in brief. Close an existing task to save your edits, or copy its title and note in one click from the More menu.
 
-Flag larger ideas as projects to browse them with two-line note previews in **项目**. Schedule them for a week or a day when you’re ready.
+Flag larger ideas as projects to browse them with two-line note previews in [**项目**](docs/images/readme/projects.png). Schedule them for a week or a day when you’re ready.
 
 Remember a line from a note? Press `⌘F` in the main window to search titles and saved notes, including completed tasks. Narrow the results to projects or search Trash separately. Press `Esc` to pick up where you left off.
 
 ## Plan a week in the context of the month
 
-![December in the monthly calendar with the 暖纸 (Warm Paper) theme, showing multi-day projects, completed tasks and four tasks awaiting a day](docs/images/readme/month.png)
+![December in the monthly calendar with the 暖纸 (Warm Paper) theme, showing a multi-day task, completed tasks and four tasks awaiting a day](docs/images/readme/month.png)
 
 The calendar opens on the current month. Choose a week from **待安排** and drag a task onto a day. Today keeps earlier unfinished tasks in view. When you check one off or move it to Trash, you can undo it from the toolbar.
 
