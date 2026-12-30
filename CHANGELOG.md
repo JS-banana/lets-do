@@ -2,6 +2,18 @@
 
 记录影响使用和升级的变化。安装包、发布日期与各版实测范围见 [GitHub Releases](https://github.com/JS-banana/lets-do/releases)。
 
+## 0.5.15
+
+从 0.4.x 升级前，请先保存草稿并导出备份。升级后的任务库无法用旧版打开。
+
+- 在主窗口任一页面按 ⌘F，搜索标题和已保存的正文，包括已完成的任务。可以只搜项目，也可以单独搜回收站。按 Esc 回到原处，从详情点「返回搜索结果」可继续浏览。
+- 原来的「备选」移到侧栏「项目」。以前加过书签的任务会自动标为项目。在这里新建的项目，安排日期后仍会留在列表里。
+- 完成、重开或移入回收站后，8 秒内可以从工具栏撤销最近一次操作。把任务移入回收站后及时撤销，原提醒和手机上的闹钟、备注都会保留。
+- 点详情里的「更多」可以一起复制标题和正文。「已完成」和「回收站」分别按完成时间和删除时间排序，最近的排在前面。
+- 恢复备份后重新连接原提醒事项清单，可以找回手机上改过的标题。修复了同步失败后重试时可能丢失改名或排期的问题。
+
+If upgrading from 0.4.x, save drafts and export a backup first. Press ⌘F to search titles and saved notes from any page. Limit results to projects or search Trash separately. Your bookmarks are now in Projects. You have eight seconds to undo moving a task to Trash. You can also copy a title and note together. Retrying Reminders sync keeps recent title and date changes.
+
 ## 0.5.13
 
 从 0.4.x 升级前，请先保存草稿并导出备份。升级后的任务库无法用旧版打开。
